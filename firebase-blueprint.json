@@ -1,0 +1,327 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Compte utilisateur personnel (Client, Commerçant, Livreur ou Administrateur).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["client", "merchant", "courier", "admin"] },
+        "photoUrl": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "themePreference": { "type": "string", "enum": ["light", "dark"] },
+        "blockedUserIds": { "type": "array" },
+        "likedProductIds": { "type": "array" },
+        "followedShopIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "Boutique indépendante d'un commerçant sur SHOP CONNECT.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "logoUrl": { "type": "string", "maxLength": 300 },
+        "bannerUrl": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "waveBusinessUrl": { "type": "string", "maxLength": 300 },
+        "isVerified": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "followersCount": { "type": "number" },
+        "rating": { "type": "number" },
+        "totalSalesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "category", "city", "isVerified", "isActive", "followersCount", "createdAt", "updatedAt"]
+    },
+    "ShopFollower": {
+      "title": "ShopFollower",
+      "description": "Abonnement d'un client à une boutique.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "shopId", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Produit ou publication vidéo commerciale d'une boutique.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shopVerified": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "price": { "type": "number" },
+        "stock": { "type": "number" },
+        "soldCount": { "type": "number" },
+        "category": { "type": "string", "enum": ["Mode & Wax", "Électronique", "Beauté & Soins", "Maison & Artisanat", "Alimentation", "Sport & Loisirs", "Services"] },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "imageUrls": { "type": "array" },
+        "videoUrl": { "type": "string", "maxLength": 300 },
+        "likesCount": { "type": "number" },
+        "commentsCount": { "type": "number" },
+        "sharesCount": { "type": "number" },
+        "lastCommentId": { "type": "string", "maxLength": 128 },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "out_of_stock", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "shopId", "ownerId", "shopName", "title", "price", "stock", "category", "mediaType", "status", "createdAt", "updatedAt"]
+    },
+    "ProductLike": {
+      "title": "ProductLike",
+      "description": "Mention J'aime sur un produit ou une vidéo.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "createdAt"]
+    },
+    "ProductComment": {
+      "title": "ProductComment",
+      "description": "Commentaire sur une vidéo ou fiche produit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Commande client avec suivi de livraison et mode de paiement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "buyerPhone": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "deliveryAddress": { "type": "string", "minLength": 3, "maxLength": 250 },
+        "deliveryCity": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "deliveryLat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "deliveryLng": { "type": "number", "minimum": -180, "maximum": 180 },
+        "shopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "courierId": { "type": "string", "maxLength": 128 },
+        "courierName": { "type": "string", "maxLength": 80 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["wave", "orange_money", "free_money", "card", "cod"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded", "failed"] },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "orderStatus": { "type": "string", "enum": ["pending", "confirmed", "preparing", "in_delivery", "delivered", "cancelled", "disputed", "refunded"] },
+        "disputeReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "buyerId", "buyerName", "buyerPhone", "deliveryAddress", "deliveryCity", "shopId", "shopOwnerId", "shopName", "items", "subtotal", "deliveryFee", "commissionAmount", "totalAmount", "paymentMethod", "paymentStatus", "orderStatus", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Transaction de paiement sécurisée sans stockage de données bancaires sensibles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "shopOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "method": { "type": "string", "enum": ["wave", "orange_money", "free_money", "card", "cod"] },
+        "amount": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["XOF"] },
+        "providerRef": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "maskedAccount": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "succeeded", "refunded", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "buyerId", "shopId", "shopOwnerId", "method", "amount", "commissionAmount", "currency", "providerRef", "status", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Conversation privée entre deux utilisateurs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "shopId": { "type": "string", "maxLength": 128 },
+        "shopName": { "type": "string", "maxLength": 80 },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participantIds", "participantNames", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message texte, vocal, photo, vidéo ou fiche produit dans une conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["text", "image", "video", "voice", "product_link", "call_log"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "maxLength": 300 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productTitle": { "type": "string", "maxLength": 120 },
+        "productPrice": { "type": "number" },
+        "productImageUrl": { "type": "string", "maxLength": 300 },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "senderName", "type", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Signalement ou réclamation soumise à la modération administrateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["user", "shop", "product", "order"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "targetType", "targetId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Notification instantanée destinée à un utilisateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "type": { "type": "string", "enum": ["order", "message", "payment", "system", "call"] },
+        "linkTab": { "type": "string", "maxLength": 40 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientId", "title", "body", "type", "read", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Paramètres globaux de commission et d'initialisation de la plateforme.",
+      "type": "object",
+      "properties": {
+        "commissionRate": { "type": "number" },
+        "seeded": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["commissionRate", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Registre des administrateurs autorisés sur SHOP CONNECT.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Profils utilisateurs privés (PII protégée par propriétaire/admin)."
+    },
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Boutiques indépendantes des commerçants."
+    },
+    "/shops/{shopId}/followers/{followerId}": {
+      "schema": { "$ref": "#/entities/ShopFollower" },
+      "description": "Abonnés d'une boutique."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catalogue produits et publications vidéo courtes."
+    },
+    "/products/{productId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/ProductLike" },
+      "description": "J'aime sur les produits et vidéos."
+    },
+    "/products/{productId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ProductComment" },
+      "description": "Commentaires sur les produits et vidéos."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Commandes multi-commerçants et suivi de livraison."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Historique des paiements et remboursements."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Fils de discussion privés entre clients et commerçants."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages en temps réel d'une conversation."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Signalements et réclamations clients."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Notifications temps réel par utilisateur."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Registre des comptes administrateurs."
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Paramètres de commission et configuration administrateur."
+    }
+  }
+}

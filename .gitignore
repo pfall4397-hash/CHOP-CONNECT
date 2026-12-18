@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+build/
+dist/
+coverage/
+server.js
+*.tsbuildinfo
+
+# Environment & local secrets
+.env*
+!.env.example
+
+# Runtime user uploads (keep folder structure)
+uploads/*
+!uploads/.gitkeep
+
+# Firebase local cache & debug logs
+.firebase/
+*.log
+firebase-debug.log*
+firestore-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

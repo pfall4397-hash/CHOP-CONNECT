@@ -1,0 +1,1846 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
+import {
+  arrayRemove,
+  arrayUnion,
+  collection,
+  doc,
+  documentId,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  startAfter,
+  updateDoc,
+  where,
+  writeBatch,
+  type DocumentData,
+  type Query,
+  type QueryDocumentSnapshot,
+} from 'firebase/firestore';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  auth,
+  db,
+  googleProvider,
+  logFirestoreError,
+  OperationType,
+} from '../firebase';
+import { uploadToFreeCloudStorage } from '../utils/freeStorage';
+import { INITIAL_PRODUCTS, INITIAL_SHOPS } from '../data/catalogSeed';
+import type {
+  CartItem,
+  Conversation,
+  MainTab,
+  NotificationItem,
+  Order,
+  Product,
+  Shop,
+  StoredMediaFile,
+  UserPreferences,
+  UserProfile,
+  UserRole,
+} from '../types/shopconnect';
+import {
+  clampStr,
+  DEFAULT_SHOP_PLACEHOLDER,
+  DEMO_SHOP_IDS,
+  getApiUrl,
+  getFriendlyErrorMessage,
+  hasApiBackend,
+  sanitizeId,
+} from '../utils/format';
+import { useRealtimeSocket } from '../hooks/useRealtimeSocket';
+import type { SocketSignalEvent } from '../hooks/useRealtimeSocket';
+
+function getTimestampMs(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === 'string' || typeof val === 'number') {
+    const t = new Date(val).getTime();
+    return Number.isFinite(t) ? t : 0;
+  }
+  return 0;
+}
+
+interface ToastMessage {
+  id: string;
+  title: string;
+  tone: 'success' | 'error' | 'info';
+}
+
+interface AppContextValue {
+  authReady: boolean;
+  firebaseUser: User | null;
+  userProfile: UserProfile | null;
+  isAdmin: boolean;
+  theme: 'light' | 'dark';
+  toggleTheme: () => void;
+  setThemeMode: (mode: 'light' | 'dark') => void;
+  userPreferences: UserPreferences;
+  updateUserPreferences: (patch: Partial<UserPreferences>) => void;
+  activeTab: MainTab;
+  setActiveTab: (tab: MainTab) => void;
+  shops: Shop[];
+  products: Product[];
+  hasMoreProducts: boolean;
+  loadingMoreProducts: boolean;
+  loadMoreProducts: () => Promise<void>;
+  firestoreProductIds: Set<string>;
+  myShop: Shop | null;
+  orders: Order[];
+  hasMoreOrders: boolean;
+  loadingMoreOrders: boolean;
+  loadMoreOrders: () => Promise<void>;
+  conversations: Conversation[];
+  notifications: NotificationItem[];
+  likedProductIds: Set<string>;
+  followedShopIds: Set<string>;
+  cartItems: CartItem[];
+  isCartOpen: boolean;
+  setIsCartOpen: (open: boolean) => void;
+  addToCart: (product: Product, qty?: number) => void;
+  updateCartQty: (productId: string, qty: number) => void;
+  removeFromCart: (productId: string) => void;
+  clearCart: () => void;
+  selectedShopView: Shop | null;
+  setSelectedShopView: (shop: Shop | null) => void;
+  activeConversationId: string | null;
+  setActiveConversationId: (id: string | null) => void;
+  openChatWithMerchant: (shop: Shop, product?: Product) => Promise<void>;
+  isAuthModalOpen: boolean;
+  setIsAuthModalOpen: (open: boolean) => void;
+  signInWithGoogle: (preferredRole?: UserRole) => Promise<void>;
+  registerWithEmail: (params: {
+    displayName: string;
+    email: string;
+    phone: string;
+    password: string;
+    role: UserRole;
+  }) => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<{ emailVerified: boolean }>;
+  resetPassword: (email: string) => Promise<void>;
+  resendEmailVerification: () => Promise<void>;
+  reloadUserVerification: () => Promise<boolean>;
+  logout: () => Promise<void>;
+  updateUserProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  uploadMediaFile: (file: File) => Promise<{ url: string; mediaType: 'image' | 'video' | 'voice' }>;
+  storedFiles: StoredMediaFile[];
+  refreshStoredFiles: () => Promise<void>;
+  deleteStoredFile: (filename: string) => Promise<void>;
+  toggleLikeProduct: (product: Product) => Promise<void>;
+  toggleFollowShop: (shop: Shop) => Promise<void>;
+  seedDemoCatalogInFirestore: () => Promise<void>;
+  commissionRate: number;
+  isSocketConnected: boolean;
+  onlineUserIds: string[];
+  sendSignal: (payload: Record<string, unknown>) => boolean;
+  subscribeSignal: (cb: (ev: SocketSignalEvent) => void) => () => void;
+  notifyToast: (title: string, tone?: 'success' | 'error' | 'info') => void;
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+const SHOPS_PAGE_SIZE = 20;
+const PRODUCTS_PAGE_SIZE = 18;
+const ORDERS_PAGE_SIZE = 15;
+const CONVERSATIONS_PAGE_SIZE = 20;
+const NOTIFICATIONS_PAGE_SIZE = 20;
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('shopconnect_theme');
+      return saved === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const [activeTab, setActiveTab] = useState<MainTab>('accueil');
+  const [firestoreShops, setFirestoreShops] = useState<Shop[]>([]);
+  const [myOwnShop, setMyOwnShop] = useState<Shop | null>(null);
+  const [publicProducts, setPublicProducts] = useState<Product[]>([]);
+  const [extraProducts, setExtraProducts] = useState<Product[]>([]);
+  const [hasMoreProducts, setHasMoreProducts] = useState(false);
+  const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
+  const [myOwnProducts, setMyOwnProducts] = useState<Product[]>([]);
+  const [baseOrders, setBaseOrders] = useState<Order[]>([]);
+  const [extraOrders, setExtraOrders] = useState<Order[]>([]);
+  const [hasMoreOrders, setHasMoreOrders] = useState(false);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [likedProductIds, setLikedProductIds] = useState<Set<string>>(new Set());
+  const [followedShopIds, setFollowedShopIds] = useState<Set<string>>(new Set());
+  const lastProductDocRef = React.useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const productsUsingFallbackRef = React.useRef(false);
+  const lastBuyerOrderDocRef = React.useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const lastSellerOrderDocRef = React.useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const lastCourierOrderDocRef = React.useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const buyerOrdersFallbackRef = React.useRef(false);
+  const sellerOrdersFallbackRef = React.useRef(false);
+  const courierOrdersFallbackRef = React.useRef(false);
+  const pendingFollowsRef = React.useRef<Set<string>>(new Set());
+  const pendingLikesRef = React.useRef<Set<string>>(new Set());
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('shopconnect_cart');
+      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isCartOpen, setIsCartOpen] = useState(false);
+  const [selectedShopView, setSelectedShopView] = useState<Shop | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [commissionRate, setCommissionRate] = useState(0.05);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [isAdminFlag, setIsAdminFlag] = useState(false);
+  const [storedFiles, setStoredFiles] = useState<StoredMediaFile[]>([]);
+
+  const DEFAULT_PREFS: UserPreferences = {
+    defaultPaymentMethod: 'wave',
+  };
+
+  const [userPreferences, setUserPreferences] = useState<UserPreferences>(DEFAULT_PREFS);
+
+  useEffect(() => {
+    const key = `shopconnect_prefs_${firebaseUser?.uid || 'guest'}`;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<UserPreferences>;
+        const safeMethod = parsed.defaultPaymentMethod === 'cod' ? 'cod' : 'wave';
+        setUserPreferences({ defaultPaymentMethod: safeMethod });
+      } else {
+        setUserPreferences(DEFAULT_PREFS);
+      }
+    } catch {
+      setUserPreferences(DEFAULT_PREFS);
+    }
+  }, [firebaseUser?.uid]);
+
+  const updateUserPreferences = useCallback(
+    (patch: Partial<UserPreferences>) => {
+      const key = `shopconnect_prefs_${firebaseUser?.uid || 'guest'}`;
+      setUserPreferences((prev) => {
+        const next = { ...prev, ...patch };
+        try {
+          localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          // ignore storage quota
+        }
+        return next;
+      });
+    },
+    [firebaseUser?.uid],
+  );
+
+  const notifyToast = useCallback((title: string, tone: 'success' | 'error' | 'info' = 'info') => {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, title, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const themeRef = React.useRef(theme);
+  useEffect(() => {
+    themeRef.current = theme;
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem('shopconnect_theme', theme);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('shopconnect_cart', JSON.stringify(cartItems));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cartItems]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentResult = params.get('payment');
+    if (paymentResult === 'success') {
+      notifyToast('Paiement Wave Business confirmé ! Suivez votre commande dans Profil.', 'success');
+      setActiveTab('profil');
+    } else if (paymentResult === 'error') {
+      notifyToast('Le paiement Wave Business n’a pas abouti. Vous pouvez réessayer depuis votre panier.', 'error');
+    }
+    if (paymentResult) {
+      params.delete('payment');
+      params.delete('orderId');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [notifyToast]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  const setThemeMode = useCallback((mode: 'light' | 'dark') => {
+    setTheme(mode);
+  }, []);
+
+  const {
+    isConnected: isSocketConnected,
+    onlineUserIds,
+    sendSignal,
+    subscribeSignal,
+  } = useRealtimeSocket(
+    firebaseUser?.uid,
+    userProfile?.displayName || firebaseUser?.displayName,
+  );
+
+  const syncAuthenticatedUser = useCallback(async (user: User | null) => {
+    setFirebaseUser(user);
+    setAuthReady(true);
+    if (!user) {
+      setUserProfile(null);
+      setMyOwnShop(null);
+      setIsAdminFlag(false);
+      setBaseOrders([]);
+      setExtraOrders([]);
+      setHasMoreOrders(false);
+      setConversations([]);
+      setNotifications([]);
+      setActiveConversationId(null);
+      return;
+    }
+
+    const isBootstrapAdmin =
+      user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() && user.emailVerified;
+
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+      setIsAdminFlag(isBootstrapAdmin || adminSnap.exists());
+    } catch {
+      setIsAdminFlag(isBootstrapAdmin);
+    }
+
+    const userRef = doc(db, 'users', user.uid);
+    try {
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        const data = snap.data() as UserProfile;
+        const resolvedPhoto = data.photoUrl || user.photoURL || '';
+        const mergedProfile: UserProfile = {
+          ...data,
+          photoUrl: resolvedPhoto,
+          displayName: data.displayName || user.displayName || '',
+          email: data.email || user.email || '',
+        };
+        setUserProfile(mergedProfile);
+        if (Array.isArray(data.likedProductIds)) {
+          const nextLikes = new Set(data.likedProductIds);
+          setLikedProductIds(nextLikes);
+          try {
+            localStorage.setItem(`shopconnect_likes_${user.uid}`, JSON.stringify(data.likedProductIds));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(data.followedShopIds)) {
+          const nextFollows = new Set(data.followedShopIds);
+          setFollowedShopIds(nextFollows);
+          try {
+            localStorage.setItem(`shopconnect_follows_${user.uid}`, JSON.stringify(data.followedShopIds));
+          } catch {
+            // ignore
+          }
+        }
+        if (!data.photoUrl && user.photoURL && user.emailVerified) {
+          updateDoc(userRef, {
+            photoUrl: clampStr(user.photoURL, 300),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+        if (data.themePreference === 'dark' || data.themePreference === 'light') {
+          setTheme(data.themePreference);
+        }
+      } else if (user.emailVerified) {
+        let preferredRole: UserRole = 'client';
+        let pendingPhone = '';
+        let pendingName = '';
+        try {
+          preferredRole = (localStorage.getItem('shopconnect_pending_role') as UserRole) || 'client';
+          pendingPhone = localStorage.getItem('shopconnect_pending_phone') || '';
+          pendingName = localStorage.getItem('shopconnect_pending_name') || '';
+        } catch {
+          preferredRole = 'client';
+        }
+        const safeRole: UserRole = isBootstrapAdmin
+          ? 'admin'
+          : preferredRole === 'merchant' || preferredRole === 'courier'
+            ? preferredRole
+            : 'client';
+        const resolvedName =
+          clampStr(user.displayName || pendingName || user.email?.split('@')[0] || 'Utilisateur', 80) || 'Utilisateur';
+        const newProfile: UserProfile = {
+          uid: user.uid,
+          displayName: resolvedName,
+          email: clampStr(user.email || '', 120),
+          phone: clampStr(user.phoneNumber || pendingPhone || '', 30),
+          role: safeRole,
+          photoUrl: clampStr(user.photoURL || '', 300),
+          city: 'Dakar',
+          address: '',
+          themePreference: themeRef.current,
+          blockedUserIds: [],
+          likedProductIds: [],
+          followedShopIds: [],
+        };
+        await setDoc(userRef, {
+          ...newProfile,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        try {
+          localStorage.removeItem('shopconnect_pending_role');
+          localStorage.removeItem('shopconnect_pending_phone');
+          localStorage.removeItem('shopconnect_pending_name');
+        } catch {
+          // ignore
+        }
+        setUserProfile(newProfile);
+      }
+    } catch (err) {
+      console.warn('Chargement profil utilisateur:', err);
+    }
+  }, []);
+
+  // Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      void syncAuthenticatedUser(user);
+    });
+    return unsub;
+  }, [syncAuthenticatedUser]);
+
+  // Helper: attach an indexed snapshot query with automatic fallback if composite index isn't deployed yet
+  const subscribeWithIndexFallback = useCallback(
+    (
+      indexedQuery: Query<DocumentData>,
+      fallbackQuery: Query<DocumentData>,
+      onSnap: (snap: { docs: QueryDocumentSnapshot<DocumentData>[] }, usedFallback: boolean) => void,
+      onFatal?: (err: unknown) => void,
+    ) => {
+      let active = true;
+      let unsubCurrent: (() => void) | null = null;
+      unsubCurrent = onSnapshot(
+        indexedQuery,
+        (snap) => {
+          if (active) onSnap(snap, false);
+        },
+        (err) => {
+          if (!active) return;
+          if ((err as { code?: string }).code === 'failed-precondition') {
+            console.warn('Index composite manquant ou en cours de création, repli sur requête bornée :', err.message);
+            unsubCurrent = onSnapshot(
+              fallbackQuery,
+              (snap) => {
+                if (active) onSnap(snap, true);
+              },
+              (fbErr) => {
+                if (active) onFatal?.(fbErr);
+              },
+            );
+          } else {
+            onFatal?.(err);
+          }
+        },
+      );
+      return () => {
+        active = false;
+        unsubCurrent?.();
+      };
+    },
+    [],
+  );
+
+  // Public Catalog Listeners (shops & products bounded with deterministic cursor pagination)
+  useEffect(() => {
+    const shopsIndexedQ = query(
+      collection(db, 'shops'),
+      where('isActive', '==', true),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(SHOPS_PAGE_SIZE),
+    );
+    const shopsFallbackQ = query(
+      collection(db, 'shops'),
+      where('isActive', '==', true),
+      limit(SHOPS_PAGE_SIZE),
+    );
+    const unsubShops = subscribeWithIndexFallback(
+      shopsIndexedQ,
+      shopsFallbackQ,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({ ...(d.data() as Shop), id: d.id }));
+        setFirestoreShops(rows);
+      },
+      (err) => {
+        console.warn('Lecture boutiques:', err instanceof Error ? err.message : err);
+      },
+    );
+
+    const productsIndexedQ = query(
+      collection(db, 'products'),
+      where('status', '==', 'active'),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(PRODUCTS_PAGE_SIZE),
+    );
+    const productsFallbackQ = query(
+      collection(db, 'products'),
+      where('status', '==', 'active'),
+      limit(PRODUCTS_PAGE_SIZE),
+    );
+    const unsubProducts = subscribeWithIndexFallback(
+      productsIndexedQ,
+      productsFallbackQ,
+      (snap, usedFallback) => {
+        productsUsingFallbackRef.current = usedFallback;
+        const rows = snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id }));
+        setPublicProducts(rows);
+        lastProductDocRef.current = snap.docs[snap.docs.length - 1] ?? null;
+        setHasMoreProducts(!usedFallback && snap.docs.length === PRODUCTS_PAGE_SIZE);
+      },
+      (err) => {
+        console.warn('Lecture produits:', err instanceof Error ? err.message : err);
+      },
+    );
+
+    const unsubSettings = onSnapshot(
+      doc(db, 'platformSettings', 'global'),
+      (snap) => {
+        if (snap.exists()) {
+          const rate = Number(snap.data().commissionRate);
+          if (Number.isFinite(rate) && rate >= 0 && rate <= 0.3) {
+            setCommissionRate(rate);
+          }
+        }
+      },
+      () => {},
+    );
+
+    return () => {
+      unsubShops();
+      unsubProducts();
+      unsubSettings();
+    };
+  }, [subscribeWithIndexFallback]);
+
+  const loadMoreProducts = useCallback(async () => {
+    if (loadingMoreProducts || !hasMoreProducts || !lastProductDocRef.current || productsUsingFallbackRef.current) {
+      return;
+    }
+    setLoadingMoreProducts(true);
+    try {
+      const nextQ = query(
+        collection(db, 'products'),
+        where('status', '==', 'active'),
+        orderBy('createdAt', 'desc'),
+        orderBy(documentId(), 'desc'),
+        startAfter(lastProductDocRef.current),
+        limit(PRODUCTS_PAGE_SIZE),
+      );
+      const snap = await getDocs(nextQ);
+      const nextRows = snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id }));
+      setExtraProducts((prev) => {
+        const map = new Map<string, Product>();
+        for (const p of prev) map.set(p.id, p);
+        for (const p of nextRows) map.set(p.id, p);
+        return Array.from(map.values());
+      });
+      lastProductDocRef.current = snap.docs[snap.docs.length - 1] ?? lastProductDocRef.current;
+      setHasMoreProducts(snap.docs.length === PRODUCTS_PAGE_SIZE);
+    } catch (err) {
+      if ((err as { code?: string }).code === 'failed-precondition') {
+        setHasMoreProducts(false);
+      } else {
+        console.warn('Pagination produits:', err);
+      }
+    } finally {
+      setLoadingMoreProducts(false);
+    }
+  }, [loadingMoreProducts, hasMoreProducts]);
+
+  // Dedicated 1-doc listener for authenticated merchant's own shop (0 reads for non-merchants)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!authReady || !uid || !firebaseUser?.emailVerified) {
+      setMyOwnShop(null);
+      return;
+    }
+    const ownShopQ = query(collection(db, 'shops'), where('ownerId', '==', uid), limit(1));
+    const unsubOwnShop = onSnapshot(
+      ownShopQ,
+      (snap) => {
+        if (snap.empty) {
+          setMyOwnShop(null);
+          return;
+        }
+        const preferred =
+          snap.docs.find((d) => !DEMO_SHOP_IDS.has(d.id)) || snap.docs[0];
+        setMyOwnShop({ ...(preferred.data() as Shop), id: preferred.id });
+      },
+      (err) => {
+        console.warn('Lecture boutique personnelle:', err.message);
+      },
+    );
+    return unsubOwnShop;
+  }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified]);
+
+  const isMerchantOrAdmin = Boolean(
+    myOwnShop || userProfile?.role === 'merchant' || isAdminFlag,
+  );
+
+  // Sync authenticated merchant's own products only when user owns a shop or is merchant/admin
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!authReady || !uid || !firebaseUser?.emailVerified || !isMerchantOrAdmin) {
+      setMyOwnProducts([]);
+      return;
+    }
+    const ownIndexedQ = query(
+      collection(db, 'products'),
+      where('ownerId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(20),
+    );
+    const ownFallbackQ = query(
+      collection(db, 'products'),
+      where('ownerId', '==', uid),
+      limit(20),
+    );
+    return subscribeWithIndexFallback(
+      ownIndexedQ,
+      ownFallbackQ,
+      (snap) => {
+        setMyOwnProducts(snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id })));
+      },
+      (err) => {
+        console.warn('Lecture catalogue personnel:', err instanceof Error ? err.message : err);
+      },
+    );
+  }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified, isMerchantOrAdmin, subscribeWithIndexFallback]);
+
+  const firestoreProducts = useMemo(() => {
+    if (extraProducts.length === 0 && myOwnProducts.length === 0) return publicProducts;
+    const map = new Map<string, Product>();
+    for (const p of publicProducts) map.set(p.id, p);
+    for (const p of extraProducts) map.set(p.id, p);
+    for (const p of myOwnProducts) map.set(p.id, p);
+    return Array.from(map.values());
+  }, [publicProducts, extraProducts, myOwnProducts]);
+
+  // Merge Firestore catalog with initial showcase if Firestore has no docs yet
+  const shops = useMemo(() => {
+    const base = myOwnShop
+      ? [myOwnShop, ...firestoreShops.filter((s) => s.id !== myOwnShop.id)]
+      : firestoreShops;
+    if (base.length === 0) return INITIAL_SHOPS;
+    const ids = new Set(base.map((s) => s.id));
+    return [...base, ...INITIAL_SHOPS.filter((s) => !ids.has(s.id))];
+  }, [firestoreShops, myOwnShop]);
+
+  const products = useMemo(() => {
+    const sortedFs = [...firestoreProducts].sort(
+      (a, b) => getTimestampMs(b.createdAt || b.updatedAt) - getTimestampMs(a.createdAt || a.updatedAt),
+    );
+    if (sortedFs.length === 0) return INITIAL_PRODUCTS;
+    const ids = new Set(sortedFs.map((p) => p.id));
+    return [...sortedFs, ...INITIAL_PRODUCTS.filter((p) => !ids.has(p.id))];
+  }, [firestoreProducts]);
+
+  const firestoreProductIds = useMemo(
+    () => new Set(firestoreProducts.map((p) => p.id)),
+    [firestoreProducts],
+  );
+
+  const myShop = useMemo(() => {
+    if (!firebaseUser) return null;
+    if (myOwnShop) return myOwnShop;
+    return (
+      firestoreShops.find((s) => s.ownerId === firebaseUser.uid && !DEMO_SHOP_IDS.has(s.id)) ||
+      firestoreShops.find((s) => s.ownerId === firebaseUser.uid) ||
+      null
+    );
+  }, [myOwnShop, firestoreShops, firebaseUser]);
+
+  // Synchroniser automatiquement la vraie photo et les coordonnées du compte sur la boutique personnelle
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified || !myShop || DEMO_SHOP_IDS.has(myShop.id)) return;
+    const accountPhoto = userProfile?.photoUrl || firebaseUser.photoURL || '';
+    const patch: Record<string, unknown> = {};
+    if (
+      accountPhoto &&
+      (!myShop.logoUrl || myShop.logoUrl.startsWith('/src/assets/') || myShop.logoUrl === DEFAULT_SHOP_PLACEHOLDER)
+    ) {
+      patch.logoUrl = clampStr(accountPhoto, 300);
+    }
+    if (!myShop.phone && userProfile?.phone) {
+      patch.phone = clampStr(userProfile.phone, 30);
+    }
+    if (!myShop.email && (userProfile?.email || firebaseUser.email)) {
+      patch.email = clampStr(userProfile?.email || firebaseUser.email || '', 120);
+    }
+    if (!myShop.city && userProfile?.city) {
+      patch.city = clampStr(userProfile.city, 80);
+    }
+    if (Object.keys(patch).length === 0) return;
+    updateDoc(doc(db, 'shops', myShop.id), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  }, [firebaseUser, userProfile, myShop]);
+
+  const isCourier = userProfile?.role === 'courier';
+
+  // Authenticated User-Scoped Listeners (Orders, Conversations, Notifications)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!authReady || !uid || !firebaseUser?.emailVerified) return;
+
+    const buyerIndexedQ = query(
+      collection(db, 'orders'),
+      where('buyerId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(ORDERS_PAGE_SIZE),
+    );
+    const buyerFallbackQ = query(
+      collection(db, 'orders'),
+      where('buyerId', '==', uid),
+      limit(ORDERS_PAGE_SIZE),
+    );
+
+    let buyerList: Order[] = [];
+    let sellerList: Order[] = [];
+    let courierList: Order[] = [];
+    let buyerMore = false;
+    let sellerMore = false;
+    let courierMore = false;
+
+    const syncOrdersMerged = () => {
+      const map = new Map<string, Order>();
+      [...buyerList, ...sellerList, ...courierList].forEach((o) => map.set(o.id, o));
+      const sorted = Array.from(map.values()).sort(
+        (a, b) => getTimestampMs(b.createdAt || b.updatedAt) - getTimestampMs(a.createdAt || a.updatedAt),
+      );
+      setBaseOrders(sorted);
+      setHasMoreOrders(buyerMore || sellerMore || courierMore);
+    };
+
+    const unsubBuyer = subscribeWithIndexFallback(
+      buyerIndexedQ,
+      buyerFallbackQ,
+      (snap, usedFallback) => {
+        buyerOrdersFallbackRef.current = usedFallback;
+        buyerList = snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id }));
+        lastBuyerOrderDocRef.current = snap.docs[snap.docs.length - 1] ?? null;
+        buyerMore = !usedFallback && snap.docs.length === ORDERS_PAGE_SIZE;
+        syncOrdersMerged();
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'orders');
+      },
+    );
+
+    let unsubSeller: (() => void) | null = null;
+    if (isMerchantOrAdmin) {
+      const sellerIndexedQ = query(
+        collection(db, 'orders'),
+        where('shopOwnerId', '==', uid),
+        orderBy('createdAt', 'desc'),
+        orderBy(documentId(), 'desc'),
+        limit(ORDERS_PAGE_SIZE),
+      );
+      const sellerFallbackQ = query(
+        collection(db, 'orders'),
+        where('shopOwnerId', '==', uid),
+        limit(ORDERS_PAGE_SIZE),
+      );
+      unsubSeller = subscribeWithIndexFallback(
+        sellerIndexedQ,
+        sellerFallbackQ,
+        (snap, usedFallback) => {
+          sellerOrdersFallbackRef.current = usedFallback;
+          sellerList = snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id }));
+          lastSellerOrderDocRef.current = snap.docs[snap.docs.length - 1] ?? null;
+          sellerMore = !usedFallback && snap.docs.length === ORDERS_PAGE_SIZE;
+          syncOrdersMerged();
+        },
+        (err) => {
+          logFirestoreError(err, OperationType.LIST, 'orders');
+        },
+      );
+    }
+
+    let unsubCourier: (() => void) | null = null;
+    if (isCourier) {
+      const courierIndexedQ = query(
+        collection(db, 'orders'),
+        where('courierId', '==', uid),
+        orderBy('createdAt', 'desc'),
+        orderBy(documentId(), 'desc'),
+        limit(ORDERS_PAGE_SIZE),
+      );
+      const courierFallbackQ = query(
+        collection(db, 'orders'),
+        where('courierId', '==', uid),
+        limit(ORDERS_PAGE_SIZE),
+      );
+      unsubCourier = subscribeWithIndexFallback(
+        courierIndexedQ,
+        courierFallbackQ,
+        (snap, usedFallback) => {
+          courierOrdersFallbackRef.current = usedFallback;
+          courierList = snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id }));
+          lastCourierOrderDocRef.current = snap.docs[snap.docs.length - 1] ?? null;
+          courierMore = !usedFallback && snap.docs.length === ORDERS_PAGE_SIZE;
+          syncOrdersMerged();
+        },
+        (err) => {
+          logFirestoreError(err, OperationType.LIST, 'orders');
+        },
+      );
+    } else {
+      lastCourierOrderDocRef.current = null;
+      courierOrdersFallbackRef.current = false;
+    }
+
+    const convIndexedQ = query(
+      collection(db, 'conversations'),
+      where('participantIds', 'array-contains', uid),
+      orderBy('updatedAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(CONVERSATIONS_PAGE_SIZE),
+    );
+    const convFallbackQ = query(
+      collection(db, 'conversations'),
+      where('participantIds', 'array-contains', uid),
+      limit(CONVERSATIONS_PAGE_SIZE),
+    );
+    const unsubConv = subscribeWithIndexFallback(
+      convIndexedQ,
+      convFallbackQ,
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...(d.data() as Conversation), id: d.id }));
+        list.sort((a, b) => getTimestampMs(b.updatedAt || b.createdAt) - getTimestampMs(a.updatedAt || a.createdAt));
+        setConversations(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'conversations');
+      },
+    );
+
+    const notifIndexedQ = query(
+      collection(db, 'notifications'),
+      where('recipientId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      limit(NOTIFICATIONS_PAGE_SIZE),
+    );
+    const notifFallbackQ = query(
+      collection(db, 'notifications'),
+      where('recipientId', '==', uid),
+      limit(NOTIFICATIONS_PAGE_SIZE),
+    );
+    const unsubNotif = subscribeWithIndexFallback(
+      notifIndexedQ,
+      notifFallbackQ,
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...(d.data() as NotificationItem), id: d.id }));
+        list.sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt));
+        setNotifications(list);
+      },
+      (err) => {
+        console.warn('Lecture notifications:', err instanceof Error ? err.message : err);
+      },
+    );
+
+    return () => {
+      unsubBuyer();
+      unsubSeller?.();
+      unsubCourier?.();
+      unsubConv();
+      unsubNotif();
+    };
+  }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified, isMerchantOrAdmin, isCourier, subscribeWithIndexFallback]);
+
+  const orders = useMemo(() => {
+    if (extraOrders.length === 0) return baseOrders;
+    const map = new Map<string, Order>();
+    for (const o of baseOrders) map.set(o.id, o);
+    for (const o of extraOrders) {
+      if (!map.has(o.id)) map.set(o.id, o);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => getTimestampMs(b.createdAt || b.updatedAt) - getTimestampMs(a.createdAt || a.updatedAt),
+    );
+  }, [baseOrders, extraOrders]);
+
+  const loadMoreOrders = useCallback(async () => {
+    const uid = firebaseUser?.uid;
+    if (!uid || !firebaseUser?.emailVerified || loadingMoreOrders || !hasMoreOrders) return;
+    setLoadingMoreOrders(true);
+    try {
+      const fetched: Order[] = [];
+      let moreBuyer = false;
+      let moreSeller = false;
+      let moreCourier = false;
+
+      if (!buyerOrdersFallbackRef.current && lastBuyerOrderDocRef.current) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'orders'),
+            where('buyerId', '==', uid),
+            orderBy('createdAt', 'desc'),
+            orderBy(documentId(), 'desc'),
+            startAfter(lastBuyerOrderDocRef.current),
+            limit(ORDERS_PAGE_SIZE),
+          ),
+        );
+        fetched.push(...snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id })));
+        if (snap.docs.length > 0) {
+          lastBuyerOrderDocRef.current = snap.docs[snap.docs.length - 1];
+        }
+        moreBuyer = snap.docs.length === ORDERS_PAGE_SIZE;
+      }
+
+      if (isMerchantOrAdmin && !sellerOrdersFallbackRef.current && lastSellerOrderDocRef.current) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'orders'),
+            where('shopOwnerId', '==', uid),
+            orderBy('createdAt', 'desc'),
+            orderBy(documentId(), 'desc'),
+            startAfter(lastSellerOrderDocRef.current),
+            limit(ORDERS_PAGE_SIZE),
+          ),
+        );
+        fetched.push(...snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id })));
+        if (snap.docs.length > 0) {
+          lastSellerOrderDocRef.current = snap.docs[snap.docs.length - 1];
+        }
+        moreSeller = snap.docs.length === ORDERS_PAGE_SIZE;
+      }
+
+      if (isCourier && !courierOrdersFallbackRef.current && lastCourierOrderDocRef.current) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'orders'),
+            where('courierId', '==', uid),
+            orderBy('createdAt', 'desc'),
+            orderBy(documentId(), 'desc'),
+            startAfter(lastCourierOrderDocRef.current),
+            limit(ORDERS_PAGE_SIZE),
+          ),
+        );
+        fetched.push(...snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id })));
+        if (snap.docs.length > 0) {
+          lastCourierOrderDocRef.current = snap.docs[snap.docs.length - 1];
+        }
+        moreCourier = snap.docs.length === ORDERS_PAGE_SIZE;
+      }
+
+      if (fetched.length > 0) {
+        setExtraOrders((prev) => {
+          const map = new Map<string, Order>();
+          for (const o of prev) map.set(o.id, o);
+          for (const o of fetched) map.set(o.id, o);
+          return Array.from(map.values());
+        });
+      }
+      setHasMoreOrders(moreBuyer || moreSeller || moreCourier);
+    } catch (err) {
+      if ((err as { code?: string }).code === 'failed-precondition') {
+        setHasMoreOrders(false);
+      } else {
+        console.warn('Pagination commandes:', err);
+      }
+    } finally {
+      setLoadingMoreOrders(false);
+    }
+  }, [firebaseUser, loadingMoreOrders, hasMoreOrders, isMerchantOrAdmin, isCourier]);
+
+  // Initialiser le cache local des abonnements & mentions J'aime (sans requêtes N+1)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) {
+      setFollowedShopIds(new Set());
+      setLikedProductIds(new Set());
+      return;
+    }
+    try {
+      const savedFollows = localStorage.getItem(`shopconnect_follows_${uid}`);
+      setFollowedShopIds(savedFollows ? new Set(JSON.parse(savedFollows) as string[]) : new Set());
+    } catch {
+      setFollowedShopIds(new Set());
+    }
+    try {
+      const savedLikes = localStorage.getItem(`shopconnect_likes_${uid}`);
+      setLikedProductIds(savedLikes ? new Set(JSON.parse(savedLikes) as string[]) : new Set());
+    } catch {
+      setLikedProductIds(new Set());
+    }
+  }, [firebaseUser?.uid]);
+
+  const signInWithGoogle = useCallback(
+    async (preferredRole?: UserRole) => {
+      if (preferredRole) {
+        try {
+          localStorage.setItem('shopconnect_pending_role', preferredRole);
+        } catch {
+          // ignore
+        }
+      }
+      await signInWithPopup(auth, googleProvider);
+      setIsAuthModalOpen(false);
+      notifyToast('Connexion réussie sur SHOP CONNECT', 'success');
+    },
+    [notifyToast],
+  );
+
+  const registerWithEmail = useCallback(
+    async (params: {
+      displayName: string;
+      email: string;
+      phone: string;
+      password: string;
+      role: UserRole;
+    }) => {
+      try {
+        localStorage.setItem('shopconnect_pending_role', params.role);
+        localStorage.setItem('shopconnect_pending_phone', clampStr(params.phone, 30));
+        localStorage.setItem('shopconnect_pending_name', clampStr(params.displayName, 80));
+      } catch {
+        // ignore
+      }
+      const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+      await updateProfile(cred.user, { displayName: clampStr(params.displayName, 80) });
+      try {
+        await sendEmailVerification(cred.user);
+      } catch {
+        // Ignored when verification email is deferred or throttled
+      }
+      notifyToast(
+        'Compte créé ! Vérifiez le lien de confirmation envoyé dans votre boîte e-mail.',
+        'info',
+      );
+    },
+    [notifyToast],
+  );
+
+  const loginWithEmail = useCallback(
+    async (email: string, password: string) => {
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      if (cred.user.emailVerified) {
+        setIsAuthModalOpen(false);
+        notifyToast('Bienvenue sur SHOP CONNECT', 'success');
+      } else {
+        notifyToast('Compte connecté : vérifiez votre adresse e-mail pour activer toutes les actions.', 'info');
+      }
+      return { emailVerified: cred.user.emailVerified };
+    },
+    [notifyToast],
+  );
+
+  const resetPassword = useCallback(
+    async (email: string) => {
+      await sendPasswordResetEmail(auth, email.trim());
+      notifyToast('E-mail de récupération envoyé', 'success');
+    },
+    [notifyToast],
+  );
+
+  const resendEmailVerification = useCallback(async () => {
+    if (!firebaseUser) return;
+    await sendEmailVerification(firebaseUser);
+    notifyToast('Lien de vérification Firebase envoyé', 'success');
+  }, [firebaseUser, notifyToast]);
+
+  const reloadUserVerification = useCallback(async () => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    const refreshed = auth.currentUser;
+    if (refreshed?.emailVerified) {
+      await syncAuthenticatedUser(refreshed);
+      notifyToast('Adresse e-mail vérifiée ! Votre compte est actif.', 'success');
+      return true;
+    }
+    notifyToast('Votre e-mail n’est pas encore vérifié. Vérifiez votre boîte de réception.', 'info');
+    return false;
+  }, [syncAuthenticatedUser, notifyToast]);
+
+  const logout = useCallback(async () => {
+    try {
+      await signOut(auth);
+      setActiveConversationId(null);
+      notifyToast('Vous êtes déconnecté', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de vous déconnecter.'), 'error');
+    }
+  }, [notifyToast]);
+
+  const updateUserProfile = useCallback(
+    async (patch: Partial<UserProfile>) => {
+      if (!firebaseUser) return;
+      if (!firebaseUser.emailVerified) {
+        notifyToast('Veuillez vérifier votre e-mail avant d’enregistrer votre profil.', 'info');
+        return;
+      }
+      const ref = doc(db, 'users', firebaseUser.uid);
+      const allowedPatch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      const statePatch: Partial<UserProfile> = {};
+      if (patch.displayName !== undefined) {
+        const cleanName = clampStr(patch.displayName, 80);
+        if (cleanName.length >= 1) {
+          allowedPatch.displayName = cleanName;
+          statePatch.displayName = cleanName;
+        }
+      }
+      if (patch.phone !== undefined) {
+        const cleanPhone = clampStr(patch.phone, 30);
+        allowedPatch.phone = cleanPhone;
+        statePatch.phone = cleanPhone;
+      }
+      if (patch.role !== undefined && (patch.role === 'client' || patch.role === 'merchant' || patch.role === 'courier')) {
+        allowedPatch.role = patch.role;
+        statePatch.role = patch.role;
+      }
+      if (patch.city !== undefined) {
+        const cleanCity = clampStr(patch.city, 80) || 'Dakar';
+        allowedPatch.city = cleanCity;
+        statePatch.city = cleanCity;
+      }
+      if (patch.address !== undefined) {
+        const cleanAddress = clampStr(patch.address, 200);
+        allowedPatch.address = cleanAddress;
+        statePatch.address = cleanAddress;
+      }
+      if (patch.photoUrl !== undefined) {
+        const cleanPhoto = clampStr(patch.photoUrl, 300);
+        allowedPatch.photoUrl = cleanPhoto;
+        statePatch.photoUrl = cleanPhoto;
+      }
+      if (patch.themePreference !== undefined) {
+        allowedPatch.themePreference = patch.themePreference;
+        statePatch.themePreference = patch.themePreference;
+      }
+      if (patch.blockedUserIds !== undefined) {
+        const safeBlocked = patch.blockedUserIds.slice(0, 50);
+        allowedPatch.blockedUserIds = safeBlocked;
+        statePatch.blockedUserIds = safeBlocked;
+      }
+
+      try {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, allowedPatch);
+          setUserProfile((prev) => (prev ? { ...prev, ...statePatch } : prev));
+        } else {
+          let pendingPhone = '';
+          let pendingName = '';
+          try {
+            pendingPhone = localStorage.getItem('shopconnect_pending_phone') || '';
+            pendingName = localStorage.getItem('shopconnect_pending_name') || '';
+          } catch {
+            // ignore
+          }
+          const fallbackName =
+            statePatch.displayName ||
+            clampStr(userProfile?.displayName || firebaseUser.displayName || pendingName || firebaseUser.email?.split('@')[0] || 'Utilisateur', 80) ||
+            'Utilisateur';
+          const createdProfile: UserProfile = {
+            uid: firebaseUser.uid,
+            displayName: fallbackName,
+            email: clampStr(firebaseUser.email || '', 120),
+            phone: statePatch.phone ?? clampStr(userProfile?.phone || pendingPhone || '', 30),
+            role: statePatch.role || 'client',
+            photoUrl: statePatch.photoUrl ?? clampStr(firebaseUser.photoURL || '', 300),
+            city: statePatch.city || 'Dakar',
+            address: statePatch.address || '',
+            themePreference: statePatch.themePreference || theme,
+            blockedUserIds: statePatch.blockedUserIds || [],
+          };
+          await setDoc(ref, {
+            ...createdProfile,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setUserProfile(createdProfile);
+        }
+        notifyToast('Profil mis à jour', 'success');
+      } catch (err) {
+        notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour le profil.'), 'error');
+        logFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+      }
+    },
+    [firebaseUser, userProfile, theme, notifyToast],
+  );
+
+  const readCachedCloudFiles = useCallback((uid?: string | null): StoredMediaFile[] => {
+    if (!uid) return [];
+    try {
+      const raw = localStorage.getItem(`shopconnect_cloud_files_${uid}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as StoredMediaFile[]) : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const saveCloudFileRecord = useCallback(
+    (uid: string | undefined, entry: StoredMediaFile) => {
+      if (!uid) return;
+      const existing = readCachedCloudFiles(uid).filter((item) => item.url !== entry.url);
+      const next = [entry, ...existing].slice(0, 60);
+      try {
+        localStorage.setItem(`shopconnect_cloud_files_${uid}`, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      setStoredFiles((prev) => {
+        const dedup = prev.filter((item) => item.url !== entry.url);
+        return [entry, ...dedup].slice(0, 60);
+      });
+    },
+    [readCachedCloudFiles],
+  );
+
+  const refreshStoredFiles = useCallback(async () => {
+    const cloudCached = readCachedCloudFiles(firebaseUser?.uid);
+    let serverFiles: StoredMediaFile[] = [];
+    if (hasApiBackend()) {
+      try {
+        const token = await auth.currentUser?.getIdToken().catch(() => null);
+        const resp = await fetch(getApiUrl('/api/media/files'), {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (resp.ok) {
+          const contentType = resp.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const data = (await resp.json()) as { files?: StoredMediaFile[] };
+            if (Array.isArray(data.files)) {
+              serverFiles = data.files.map((f) => ({ ...f, provider: f.provider || 'local' }));
+            }
+          }
+        }
+      } catch {
+        // ignore transient fetch errors or static hosting
+      }
+    }
+    const merged = new Map<string, StoredMediaFile>();
+    for (const item of [...cloudCached, ...serverFiles]) {
+      merged.set(item.url, item);
+    }
+    setStoredFiles(Array.from(merged.values()).slice(0, 60));
+  }, [firebaseUser?.uid, readCachedCloudFiles]);
+
+  useEffect(() => {
+    if (firebaseUser?.uid) {
+      void refreshStoredFiles();
+    } else {
+      setStoredFiles([]);
+    }
+  }, [firebaseUser?.uid, refreshStoredFiles]);
+
+  const deleteStoredFile = useCallback(
+    async (filename: string) => {
+      const target = storedFiles.find((f) => f.name === filename);
+      const isCloudOnly = Boolean(target && target.provider && target.provider !== 'local');
+      if (!isCloudOnly && hasApiBackend()) {
+        try {
+          const token = await auth.currentUser?.getIdToken().catch(() => null);
+          const resp = await fetch(getApiUrl(`/api/media/files/${encodeURIComponent(filename)}`), {
+            method: 'DELETE',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          });
+          if (!resp.ok && resp.status !== 404) {
+            const data = (await resp.json().catch(() => ({}))) as { error?: string };
+            throw new Error(data.error || 'Échec de la suppression du fichier');
+          }
+        } catch (err) {
+          if (!(err instanceof TypeError)) {
+            throw err;
+          }
+        }
+      }
+      if (firebaseUser?.uid) {
+        const nextCached = readCachedCloudFiles(firebaseUser.uid).filter((f) => f.name !== filename);
+        try {
+          localStorage.setItem(`shopconnect_cloud_files_${firebaseUser.uid}`, JSON.stringify(nextCached));
+        } catch {
+          // ignore
+        }
+      }
+      setStoredFiles((prev) => prev.filter((f) => f.name !== filename));
+      notifyToast(
+        isCloudOnly ? 'Média retiré de la liste récente' : 'Fichier supprimé du stockage',
+        'info',
+      );
+    },
+    [firebaseUser?.uid, notifyToast, readCachedCloudFiles, storedFiles],
+  );
+
+  const uploadMediaFile = useCallback(
+    async (file: File) => {
+      const maxBytes = 16 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        throw new Error('Fichier trop volumineux : la taille maximale autorisée est de 15 Mo.');
+      }
+
+      const isGithubPages =
+        typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
+      const tryBackend = hasApiBackend() || !isGithubPages;
+
+      if (tryBackend) {
+        const primaryEndpoint = getApiUrl('/api/media/upload');
+        const endpoints =
+          primaryEndpoint !== '/api/media/upload' && !isGithubPages
+            ? [primaryEndpoint, '/api/media/upload']
+            : [primaryEndpoint];
+        const token = await auth.currentUser?.getIdToken().catch(() => null);
+
+        for (const endpoint of endpoints) {
+          try {
+            const formData = new FormData();
+            formData.append('file', file);
+            const resp = await fetch(endpoint, {
+              method: 'POST',
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+              body: formData,
+            });
+            const contentType = resp.headers.get('content-type') || '';
+            if (
+              resp.status === 404 ||
+              resp.status === 405 ||
+              (resp.ok && !contentType.includes('application/json'))
+            ) {
+              continue;
+            }
+            const rawText = await resp.text();
+            let data: {
+              url?: string;
+              mediaType?: 'image' | 'video' | 'voice';
+              name?: string;
+              size?: number;
+              provider?: 'supabase' | 'imgbb' | 'local';
+              error?: string;
+            } = {};
+            try {
+              data = JSON.parse(rawText) as typeof data;
+            } catch {
+              if (resp.status === 413) {
+                throw new Error('Vidéo trop volumineuse (limite autorisée : 15 Mo).');
+              }
+            }
+            if (!resp.ok || !data.url || !data.mediaType) {
+              throw new Error(data.error || 'Échec du téléversement média');
+            }
+            if (data.provider && data.provider !== 'local') {
+              saveCloudFileRecord(firebaseUser?.uid, {
+                name: data.name || `${Date.now()}_${file.name}`,
+                url: data.url,
+                mediaType: data.mediaType,
+                size: data.size ?? file.size,
+                createdAt: new Date().toISOString(),
+                provider: data.provider,
+              });
+            } else {
+              void refreshStoredFiles();
+            }
+            return { url: data.url, mediaType: data.mediaType };
+          } catch (err) {
+            if (err instanceof TypeError) {
+              continue;
+            }
+            throw err;
+          }
+        }
+      }
+
+      const cloudResult = await uploadToFreeCloudStorage(file, firebaseUser?.uid);
+      saveCloudFileRecord(firebaseUser?.uid, {
+        name: cloudResult.name,
+        url: cloudResult.url,
+        mediaType: cloudResult.mediaType,
+        size: cloudResult.size,
+        createdAt: new Date().toISOString(),
+        provider: cloudResult.provider,
+      });
+      return { url: cloudResult.url, mediaType: cloudResult.mediaType };
+    },
+    [firebaseUser?.uid, refreshStoredFiles, saveCloudFileRecord],
+  );
+
+  const addToCart = useCallback(
+    (product: Product, qty = 1) => {
+      if (product.stock <= 0) {
+        notifyToast('Produit en rupture de stock', 'error');
+        return;
+      }
+      const maxAllowed = Math.min(product.stock, 50);
+      setCartItems((prev) => {
+        const existing = prev.find((item) => item.product.id === product.id);
+        if (existing) {
+          const nextQty = Math.min(maxAllowed, existing.quantity + qty);
+          return prev.map((item) =>
+            item.product.id === product.id ? { ...item, product, quantity: nextQty } : item,
+          );
+        }
+        return [...prev, { product, quantity: Math.min(maxAllowed, Math.max(1, qty)) }];
+      });
+      notifyToast(`${product.title} ajouté au panier`, 'success');
+    },
+    [notifyToast],
+  );
+
+  const updateCartQty = useCallback((productId: string, qty: number) => {
+    setCartItems((prev) => {
+      if (qty <= 0) return prev.filter((item) => item.product.id !== productId);
+      return prev.map((item) => {
+        if (item.product.id !== productId) return item;
+        const maxAllowed = Math.min(item.product.stock, 50);
+        return { ...item, quantity: Math.min(maxAllowed, qty) };
+      });
+    });
+  }, []);
+
+  const removeFromCart = useCallback((productId: string) => {
+    setCartItems((prev) => prev.filter((item) => item.product.id !== productId));
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCartItems([]);
+  }, []);
+
+  const toggleLikeProduct = useCallback(
+    async (product: Product) => {
+      if (!firebaseUser) {
+        setIsAuthModalOpen(true);
+        return;
+      }
+      if (!firebaseUser.emailVerified) {
+        notifyToast('Veuillez vérifier votre e-mail avant d’aimer un produit.', 'info');
+        return;
+      }
+      if (pendingLikesRef.current.has(product.id)) return;
+      pendingLikesRef.current.add(product.id);
+
+      const alreadyLiked = likedProductIds.has(product.id);
+      const saveLocalLikes = (setVal: Set<string>) => {
+        try {
+          localStorage.setItem(`shopconnect_likes_${firebaseUser.uid}`, JSON.stringify(Array.from(setVal)));
+        } catch {
+          // ignore
+        }
+      };
+
+      const nextSet = new Set(likedProductIds);
+      if (alreadyLiked) nextSet.delete(product.id);
+      else nextSet.add(product.id);
+      setLikedProductIds(nextSet);
+      saveLocalLikes(nextSet);
+
+      const isPersistedInDb = firestoreProducts.some((p) => p.id === product.id);
+      if (!isPersistedInDb) {
+        pendingLikesRef.current.delete(product.id);
+        return;
+      }
+
+      const likeRef = doc(db, 'products', product.id, 'likes', firebaseUser.uid);
+      const prodRef = doc(db, 'products', product.id);
+      const userRef = doc(db, 'users', firebaseUser.uid);
+      try {
+        const existingLikeSnap = await getDoc(likeRef);
+        const batch = writeBatch(db);
+        if (alreadyLiked && existingLikeSnap.exists()) {
+          batch.delete(likeRef);
+          if ((product.likesCount || 0) > 0) {
+            batch.update(prodRef, {
+              likesCount: increment(-1),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          if (userProfile) {
+            batch.update(userRef, {
+              likedProductIds: arrayRemove(product.id),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        } else if (!alreadyLiked && !existingLikeSnap.exists()) {
+          batch.set(likeRef, {
+            userId: firebaseUser.uid,
+            productId: product.id,
+            createdAt: serverTimestamp(),
+          });
+          batch.update(prodRef, {
+            likesCount: increment(1),
+            updatedAt: serverTimestamp(),
+          });
+          if (userProfile && likedProductIds.size < 200) {
+            batch.update(userRef, {
+              likedProductIds: arrayUnion(product.id),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        const rollback = new Set(nextSet);
+        if (alreadyLiked) rollback.add(product.id);
+        else rollback.delete(product.id);
+        setLikedProductIds(rollback);
+        saveLocalLikes(rollback);
+        notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour le J’aime.'), 'error');
+        logFirestoreError(err, OperationType.WRITE, `products/${product.id}/likes`);
+      } finally {
+        pendingLikesRef.current.delete(product.id);
+      }
+    },
+    [firebaseUser, userProfile, likedProductIds, firestoreProducts, notifyToast],
+  );
+
+  const toggleFollowShop = useCallback(
+    async (shop: Shop) => {
+      if (!firebaseUser) {
+        setIsAuthModalOpen(true);
+        return;
+      }
+      if (!firebaseUser.emailVerified) {
+        notifyToast('Veuillez vérifier votre e-mail avant de vous abonner à une boutique.', 'info');
+        return;
+      }
+      if (pendingFollowsRef.current.has(shop.id)) return;
+      pendingFollowsRef.current.add(shop.id);
+
+      const alreadyFollowed = followedShopIds.has(shop.id);
+      const saveLocalFollows = (setVal: Set<string>) => {
+        try {
+          localStorage.setItem(`shopconnect_follows_${firebaseUser.uid}`, JSON.stringify(Array.from(setVal)));
+        } catch {
+          // ignore
+        }
+      };
+
+      const nextSet = new Set(followedShopIds);
+      if (alreadyFollowed) nextSet.delete(shop.id);
+      else nextSet.add(shop.id);
+      setFollowedShopIds(nextSet);
+      saveLocalFollows(nextSet);
+
+      const isPersisted = firestoreShops.some((s) => s.id === shop.id) || myOwnShop?.id === shop.id;
+      if (!isPersisted) {
+        pendingFollowsRef.current.delete(shop.id);
+        notifyToast(alreadyFollowed ? `Désabonné de ${shop.name}` : `Abonné à ${shop.name}`, 'success');
+        return;
+      }
+
+      const folRef = doc(db, 'shops', shop.id, 'followers', firebaseUser.uid);
+      const shopRef = doc(db, 'shops', shop.id);
+      const userRef = doc(db, 'users', firebaseUser.uid);
+      try {
+        const existingFollowSnap = await getDoc(folRef);
+        const batch = writeBatch(db);
+        if (alreadyFollowed && existingFollowSnap.exists()) {
+          batch.delete(folRef);
+          if ((shop.followersCount || 0) > 0) {
+            batch.update(shopRef, {
+              followersCount: increment(-1),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          if (userProfile) {
+            batch.update(userRef, {
+              followedShopIds: arrayRemove(shop.id),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        } else if (!alreadyFollowed && !existingFollowSnap.exists()) {
+          batch.set(folRef, {
+            followerId: firebaseUser.uid,
+            shopId: shop.id,
+            createdAt: serverTimestamp(),
+          });
+          batch.update(shopRef, {
+            followersCount: increment(1),
+            updatedAt: serverTimestamp(),
+          });
+          if (userProfile && followedShopIds.size < 200) {
+            batch.update(userRef, {
+              followedShopIds: arrayUnion(shop.id),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        }
+        notifyToast(alreadyFollowed ? `Désabonné de ${shop.name}` : `Abonné à ${shop.name}`, 'success');
+      } catch (err) {
+        const rollback = new Set(nextSet);
+        if (alreadyFollowed) rollback.add(shop.id);
+        else rollback.delete(shop.id);
+        setFollowedShopIds(rollback);
+        saveLocalFollows(rollback);
+        notifyToast(getFriendlyErrorMessage(err, 'Impossible de modifier votre abonnement.'), 'error');
+        logFirestoreError(err, OperationType.WRITE, `shops/${shop.id}/followers`);
+      } finally {
+        pendingFollowsRef.current.delete(shop.id);
+      }
+    },
+    [firebaseUser, userProfile, followedShopIds, firestoreShops, myOwnShop, notifyToast],
+  );
+
+  const openChatWithMerchant = useCallback(
+    async (shop: Shop, product?: Product) => {
+      if (!firebaseUser) {
+        setIsAuthModalOpen(true);
+        return;
+      }
+      if (!firebaseUser.emailVerified) {
+        notifyToast('Veuillez vérifier votre e-mail avant d’envoyer un message.', 'info');
+        return;
+      }
+      if (shop.ownerId === firebaseUser.uid) {
+        notifyToast(
+          DEMO_SHOP_IDS.has(shop.id)
+            ? 'Cette boutique de démonstration est rattachée à votre compte administrateur.'
+            : 'Vous êtes le propriétaire de cette boutique.',
+          'info',
+        );
+        return;
+      }
+      const otherUid = shop.ownerId;
+      if (!otherUid) {
+        notifyToast('Messagerie indisponible pour cette boutique.', 'info');
+        return;
+      }
+      const sortedIds = [firebaseUser.uid, otherUid].sort();
+      const convId = sanitizeId(`conv_${sortedIds[0]}_${sortedIds[1]}_${shop.id}`);
+      const convRef = doc(db, 'conversations', convId);
+      const safeShopName = clampStr(shop.name || product?.shopName || 'Boutique', 80) || 'Boutique';
+      const safeSenderName = clampStr(userProfile?.displayName || firebaseUser.displayName || 'Client', 80) || 'Client';
+
+      try {
+        const snap = await getDoc(convRef);
+        const batch = writeBatch(db);
+        let hasWrites = false;
+        const previewMessage = clampStr(
+          product ? `Produit : ${product.title}` : 'Nouvelle conversation',
+          300,
+        );
+
+        if (!snap.exists()) {
+          batch.set(convRef, {
+            id: convId,
+            participantIds: sortedIds,
+            participantNames: {
+              [firebaseUser.uid]: safeSenderName,
+              [otherUid]: safeShopName,
+            },
+            shopId: clampStr(shop.id, 128),
+            shopName: safeShopName,
+            lastMessage: previewMessage,
+            lastSenderId: firebaseUser.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          hasWrites = true;
+        }
+
+        if (product) {
+          const msgId = sanitizeId(`msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+          batch.set(doc(db, 'conversations', convId, 'messages', msgId), {
+            id: msgId,
+            senderId: firebaseUser.uid,
+            senderName: safeSenderName,
+            type: 'product_link',
+            text: clampStr(`Bonjour ${safeShopName}, ce produit m'intéresse !`, 2000),
+            productId: clampStr(product.id, 128),
+            productTitle: clampStr(product.title || 'Produit', 120),
+            productPrice: Math.max(0, Number(product.price) || 0),
+            productImageUrl: clampStr(product.imageUrl || '', 300),
+            createdAt: serverTimestamp(),
+          });
+          if (snap.exists()) {
+            batch.update(convRef, {
+              lastMessage: previewMessage,
+              lastSenderId: firebaseUser.uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          hasWrites = true;
+        }
+
+        if (hasWrites) {
+          await batch.commit();
+        }
+
+        setActiveConversationId(convId);
+        setActiveTab('messages');
+      } catch (err) {
+        notifyToast(getFriendlyErrorMessage(err, 'Impossible d’ouvrir la conversation.'), 'error');
+        logFirestoreError(err, OperationType.WRITE, `conversations/${convId}`);
+      }
+    },
+    [firebaseUser, userProfile, notifyToast],
+  );
+
+  const seedDemoCatalogInFirestore = useCallback(async () => {
+    if (!firebaseUser || !isAdminFlag) return;
+    const settingsRef = doc(db, 'platformSettings', 'global');
+    try {
+      const settingsSnap = await getDoc(settingsRef);
+      if (settingsSnap.exists() && settingsSnap.data().seeded === true) {
+        notifyToast('Le catalogue initial est déjà synchronisé dans Firestore.', 'info');
+        return;
+      }
+      const batch = writeBatch(db);
+      for (const shop of INITIAL_SHOPS) {
+        batch.set(doc(db, 'shops', shop.id), {
+          ...shop,
+          ownerId: firebaseUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const prod of INITIAL_PRODUCTS) {
+        batch.set(doc(db, 'products', prod.id), {
+          ...prod,
+          ownerId: firebaseUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.set(settingsRef, {
+        commissionRate,
+        seeded: true,
+        updatedBy: firebaseUser.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      notifyToast('Catalogue initial importé dans Firestore (9 documents).', 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de synchroniser le catalogue initial.'), 'error');
+      logFirestoreError(err, OperationType.WRITE, 'platformSettings/global');
+    }
+  }, [firebaseUser, isAdminFlag, commissionRate, notifyToast]);
+
+  const value: AppContextValue = {
+    authReady,
+    firebaseUser,
+    userProfile,
+    isAdmin: isAdminFlag,
+    theme,
+    toggleTheme,
+    setThemeMode,
+    userPreferences,
+    updateUserPreferences,
+    activeTab,
+    setActiveTab,
+    shops,
+    products,
+    hasMoreProducts,
+    loadingMoreProducts,
+    loadMoreProducts,
+    firestoreProductIds,
+    myShop,
+    orders,
+    hasMoreOrders,
+    loadingMoreOrders,
+    loadMoreOrders,
+    conversations,
+    notifications,
+    likedProductIds,
+    followedShopIds,
+    cartItems,
+    isCartOpen,
+    setIsCartOpen,
+    addToCart,
+    updateCartQty,
+    removeFromCart,
+    clearCart,
+    selectedShopView,
+    setSelectedShopView,
+    activeConversationId,
+    setActiveConversationId,
+    openChatWithMerchant,
+    isAuthModalOpen,
+    setIsAuthModalOpen,
+    signInWithGoogle,
+    registerWithEmail,
+    loginWithEmail,
+    resetPassword,
+    resendEmailVerification,
+    reloadUserVerification,
+    logout,
+    updateUserProfile,
+    uploadMediaFile,
+    storedFiles,
+    refreshStoredFiles,
+    deleteStoredFile,
+    toggleLikeProduct,
+    toggleFollowShop,
+    seedDemoCatalogInFirestore,
+    commissionRate,
+    isSocketConnected,
+    onlineUserIds,
+    sendSignal,
+    subscribeSignal,
+    notifyToast,
+    toasts,
+    dismissToast,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

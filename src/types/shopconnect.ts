@@ -1,0 +1,228 @@
+export type UserRole = 'client' | 'merchant' | 'courier' | 'admin';
+
+export type MainTab = 'accueil' | 'recherche' | 'publier' | 'messages' | 'profil';
+
+export type ProductCategory =
+  | 'Mode & Wax'
+  | 'Électronique'
+  | 'Beauté & Soins'
+  | 'Maison & Artisanat'
+  | 'Alimentation'
+  | 'Sport & Loisirs'
+  | 'Services';
+
+export const PRODUCT_CATEGORIES: ProductCategory[] = [
+  'Mode & Wax',
+  'Électronique',
+  'Beauté & Soins',
+  'Maison & Artisanat',
+  'Alimentation',
+  'Sport & Loisirs',
+  'Services',
+];
+
+export type PaymentMethod = 'wave' | 'cod';
+export type PaymentStatus = 'pending' | 'paid' | 'refunded' | 'failed';
+export type OrderStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'preparing'
+  | 'in_delivery'
+  | 'delivered'
+  | 'cancelled'
+  | 'disputed'
+  | 'refunded';
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email?: string;
+  phone?: string;
+  role: UserRole;
+  photoUrl?: string;
+  city?: string;
+  address?: string;
+  themePreference?: 'light' | 'dark';
+  blockedUserIds?: string[];
+  likedProductIds?: string[];
+  followedShopIds?: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UserPreferences {
+  defaultPaymentMethod: PaymentMethod;
+}
+
+export interface Shop {
+  id: string;
+  ownerId: string;
+  name: string;
+  description: string;
+  logoUrl: string;
+  bannerUrl?: string;
+  category: string;
+  phone: string;
+  email: string;
+  city: string;
+  waveBusinessUrl?: string;
+  isVerified: boolean;
+  isActive: boolean;
+  followersCount: number;
+  rating?: number;
+  totalSalesCount?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Product {
+  id: string;
+  shopId: string;
+  ownerId: string;
+  shopName: string;
+  shopVerified?: boolean;
+  title: string;
+  description: string;
+  price: number;
+  stock: number;
+  soldCount?: number;
+  category: ProductCategory;
+  mediaType: 'image' | 'video';
+  imageUrl: string;
+  imageUrls?: string[];
+  videoUrl?: string;
+  likesCount: number;
+  commentsCount: number;
+  sharesCount: number;
+  status: 'active' | 'out_of_stock' | 'archived';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ProductComment {
+  id: string;
+  productId: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  createdAt?: unknown;
+}
+
+export interface CartItem {
+  product: Product;
+  quantity: number;
+}
+
+export interface OrderItem {
+  productId: string;
+  title: string;
+  price: number;
+  quantity: number;
+  imageUrl: string;
+}
+
+export interface Order {
+  id: string;
+  buyerId: string;
+  buyerName: string;
+  buyerPhone: string;
+  deliveryAddress: string;
+  deliveryCity: string;
+  deliveryLat?: number;
+  deliveryLng?: number;
+  shopId: string;
+  shopOwnerId: string;
+  shopName: string;
+  courierId?: string;
+  courierName?: string;
+  items: OrderItem[];
+  subtotal: number;
+  deliveryFee: number;
+  commissionAmount: number;
+  totalAmount: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  paymentId?: string;
+  orderStatus: OrderStatus;
+  disputeReason?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PaymentRecord {
+  id: string;
+  orderId: string;
+  buyerId: string;
+  shopId: string;
+  shopOwnerId: string;
+  method: PaymentMethod;
+  amount: number;
+  commissionAmount: number;
+  currency: 'XOF';
+  providerRef: string;
+  maskedAccount?: string;
+  status: 'pending' | 'succeeded' | 'refunded' | 'failed';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Conversation {
+  id: string;
+  participantIds: string[];
+  participantNames: Record<string, string>;
+  shopId?: string;
+  shopName?: string;
+  lastMessage?: string;
+  lastSenderId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  type: 'text' | 'image' | 'video' | 'voice' | 'product_link' | 'call_log';
+  text?: string;
+  mediaUrl?: string;
+  productId?: string;
+  productTitle?: string;
+  productPrice?: number;
+  productImageUrl?: string;
+  durationSec?: number;
+  createdAt?: unknown;
+}
+
+export interface ReportRecord {
+  id: string;
+  reporterId: string;
+  targetType: 'user' | 'shop' | 'product' | 'order';
+  targetId: string;
+  reason: string;
+  status: 'open' | 'investigating' | 'resolved' | 'dismissed';
+  adminNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface NotificationItem {
+  id: string;
+  recipientId: string;
+  senderId?: string;
+  orderId?: string;
+  title: string;
+  body: string;
+  type: 'order' | 'message' | 'payment' | 'system' | 'call';
+  linkTab?: MainTab;
+  read: boolean;
+  createdAt?: unknown;
+}
+
+export interface StoredMediaFile {
+  name: string;
+  url: string;
+  mediaType: 'image' | 'video' | 'voice';
+  size: number;
+  createdAt: string;
+  provider?: 'supabase' | 'imgbb' | 'local';
+}

@@ -1,0 +1,170 @@
+export type FreeStorageProvider = 'supabase' | 'imgbb' | 'local';
+
+export interface CloudUploadResult {
+  url: string;
+  mediaType: 'image' | 'video' | 'voice';
+  provider: Exclude<FreeStorageProvider, 'local'>;
+  name: string;
+  size: number;
+}
+
+function cleanEnvValue(raw?: string): string {
+  return (raw || '').trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
+function normalizeImgbbApiKey(raw?: string): string {
+  let cleaned = cleanEnvValue(raw);
+  if (!cleaned) return '';
+  if (/^https?:\/\//i.test(cleaned)) {
+    try {
+      const parsed = new URL(cleaned);
+      const fromParam = parsed.searchParams.get('key');
+      if (fromParam) cleaned = cleanEnvValue(fromParam);
+    } catch {
+      // ignore invalid URL
+    }
+  } else if (cleaned.toLowerCase().startsWith('key=')) {
+    cleaned = cleanEnvValue(cleaned.slice(4));
+  }
+  const lower = cleaned.toLowerCase();
+  if (
+    !cleaned ||
+    cleaned.length < 8 ||
+    /\s/.test(cleaned) ||
+    lower === 'undefined' ||
+    lower === 'null' ||
+    lower.includes('your_') ||
+    lower.includes('votre_') ||
+    lower.includes('placeholder')
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+const SUPABASE_URL = cleanEnvValue(import.meta.env.VITE_SUPABASE_URL).replace(/\/$/, '');
+const SUPABASE_ANON_KEY = cleanEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
+const SUPABASE_BUCKET = cleanEnvValue(import.meta.env.VITE_SUPABASE_STORAGE_BUCKET) || 'shopconnect-media';
+const IMGBB_API_KEY = normalizeImgbbApiKey(import.meta.env.VITE_IMGBB_API_KEY);
+
+export function hasClientFreeCloudStorage(): boolean {
+  return Boolean((SUPABASE_URL && SUPABASE_ANON_KEY) || IMGBB_API_KEY);
+}
+
+export function getClientFreeCloudProviderLabel(): string | null {
+  if (SUPABASE_URL && SUPABASE_ANON_KEY) return 'Supabase Storage (1 Go gratuit)';
+  if (IMGBB_API_KEY) return 'ImgBB (photos gratuites)';
+  return null;
+}
+
+function inferMediaType(file: File): 'image' | 'video' | 'voice' {
+  if (file.type.startsWith('video/')) return 'video';
+  if (file.type.startsWith('audio/')) return 'voice';
+  return 'image';
+}
+
+function sanitizeFilename(name: string): string {
+  return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || `media_${Date.now()}`;
+}
+
+export async function uploadToFreeCloudStorage(
+  file: File,
+  userId?: string | null,
+): Promise<CloudUploadResult> {
+  const mediaType = inferMediaType(file);
+  const safeName = sanitizeFilename(file.name);
+  let lastCloudError = '';
+
+  // 1. Supabase Storage Free Tier (1 Go gratuit — photos, vidéos, audio)
+  if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+    const ownerFolder = (userId || 'public').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+    const objectName = `${Date.now()}_${safeName}`;
+    const objectPath = `${ownerFolder}/${objectName}`;
+
+    const candidateBuckets =
+      SUPABASE_BUCKET === 'shopconnect-media' ? [SUPABASE_BUCKET] : [SUPABASE_BUCKET, 'shopconnect-media'];
+
+    for (const bucketName of candidateBuckets) {
+      const uploadUrl = `${SUPABASE_URL}/storage/v1/object/${encodeURIComponent(bucketName)}/${objectPath}`;
+      const resp = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          'Content-Type': file.type || 'application/octet-stream',
+          'x-upsert': 'true',
+        },
+        body: file,
+      });
+      if (resp.ok) {
+        const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/${encodeURIComponent(bucketName)}/${objectPath}`;
+        return {
+          url: publicUrl,
+          mediaType,
+          provider: 'supabase',
+          name: objectName,
+          size: file.size,
+        };
+      }
+      const errData = (await resp.json().catch(() => ({}))) as {
+        message?: string;
+        error?: string;
+        statusCode?: string | number;
+      };
+      const detail = (errData.message || errData.error || '').trim();
+      if (detail.toLowerCase().includes('row-level security')) {
+        lastCloudError = `Accès refusé par Supabase sur le bucket « ${bucketName} » : créez une politique Storage INSERT publique (ou activez le bucket public « ${bucketName} »).`;
+      } else if (detail.toLowerCase().includes('bucket') || resp.status === 404) {
+        lastCloudError = `Bucket Supabase « ${bucketName} » introuvable : créez le bucket public « shopconnect-media » dans Supabase → Storage.`;
+      } else {
+        lastCloudError = detail || `Échec Supabase Storage (bucket public « ${bucketName} »).`;
+      }
+    }
+  }
+
+  // 2. ImgBB Free Tier (photos gratuites sans carte bancaire)
+  if (IMGBB_API_KEY) {
+    if (mediaType !== 'image') {
+      throw new Error(
+        lastCloudError ||
+          'ImgBB accepte uniquement les photos. Créez le bucket public Supabase « shopconnect-media » pour les vidéos et vocaux.',
+      );
+    }
+    const formData = new FormData();
+    formData.append('image', file);
+    const resp = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(IMGBB_API_KEY)}`, {
+      method: 'POST',
+      body: formData,
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      success?: boolean;
+      data?: { display_url?: string; url?: string };
+      error?: { message?: string; code?: number };
+    };
+    const finalUrl = data.data?.display_url || data.data?.url || '';
+    if (!resp.ok || !data.success || !finalUrl.startsWith('https://')) {
+      const apiMsg = data.error?.message || '';
+      if (data.error?.code === 100 || /invalid api.*key/i.test(apiMsg)) {
+        const imgbbHint =
+          'Clé API ImgBB invalide (VITE_IMGBB_API_KEY) : vérifiez votre clé API v1 sur https://api.imgbb.com/ ou configurez le bucket public Supabase « shopconnect-media ».';
+        throw new Error(lastCloudError ? `${lastCloudError} ${imgbbHint}` : imgbbHint);
+      }
+      throw new Error(apiMsg || lastCloudError || 'Échec du téléversement vers ImgBB.');
+    }
+    return {
+      url: finalUrl,
+      mediaType: 'image',
+      provider: 'imgbb',
+      name: `${Date.now()}_${safeName}`,
+      size: file.size,
+    };
+  }
+
+  if (lastCloudError) {
+    throw new Error(lastCloudError);
+  }
+
+  throw new Error(
+    'Aucun stockage cloud gratuit configuré pour l’hébergement statique : ajoutez VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY (bucket public « shopconnect-media ») ou VITE_IMGBB_API_KEY (ImgBB).',
+  );
+}

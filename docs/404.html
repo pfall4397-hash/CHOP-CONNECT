@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SHOP CONNECT — Place de Marché Multi-Commerçants</title>
+    <meta name="description" content="Créez votre boutique en ligne, publiez vos produits en vidéo, discutez avec vos clients et encaissez par Wave Business ou paiement à la livraison." />
+    <meta property="og:title" content="SHOP CONNECT — Place de Marché Multi-Commerçants" />
+    <meta property="og:description" content="La plateforme e-commerce nouvelle génération : boutiques indépendantes, fil vidéo interactif, messagerie WhatsApp et paiements sécurisés au Sénégal." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <script type="module" crossorigin src="./assets/index-BAgQ0NVL.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Dp_Xcqev.css">
+  </head>
+  <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased">
+    <div id="root"></div>
+    <noscript>
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif;text-align:center;">
+        <p>JavaScript est requis pour afficher SHOP CONNECT.</p>
+      </div>
+    </noscript>
+    <script>
+      (function () {
+        var root = document.getElementById('root');
+        if (!root) return;
+        var bootError = '';
+        var handled = false;
+        function showFallback(reason) {
+          if (handled || root.childElementCount > 0) return;
+          handled = true;
+          var wrap = document.createElement('div');
+          wrap.style.cssText = 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;';
+          var card = document.createElement('div');
+          card.style.cssText = 'max-width:460px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;text-align:center;box-shadow:0 4px 20px rgba(15,23,42,0.06);';
+          var title = document.createElement('h1');
+          title.style.cssText = 'font-size:18px;font-weight:700;margin:0 0 8px;';
+          title.textContent = 'SHOP CONNECT n’a pas pu démarrer';
+          var desc = document.createElement('p');
+          desc.style.cssText = 'font-size:14px;line-height:1.5;color:#475569;margin:0 0 16px;';
+          var isRawSource = !!document.querySelector('script[src$="/src/main.tsx"]');
+          desc.textContent = isRawSource
+            ? 'Sur GitHub Pages, activez Settings → Pages → Source : GitHub Actions (ou sélectionnez le dossier /docs sur la branche main).'
+            : reason || 'Le chargement de l’application a été interrompu. Veuillez recharger la page.';
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Recharger la page';
+          btn.style.cssText = 'padding:10px 18px;border-radius:10px;border:none;background:#059669;color:#ffffff;font-size:14px;font-weight:600;cursor:pointer;';
+          btn.onclick = function () { window.location.reload(); };
+          card.appendChild(title);
+          card.appendChild(desc);
+          card.appendChild(btn);
+          wrap.appendChild(card);
+          root.appendChild(wrap);
+        }
+        function tryRedirectOrFallback(reason) {
+          if (handled || root.childElementCount > 0) return;
+          var isRawSource = !!document.querySelector('script[src$="/src/main.tsx"]');
+          if (isRawSource && window.location.pathname.indexOf('/docs') === -1 && typeof fetch === 'function') {
+            fetch('./docs/index.html', { cache: 'no-store' })
+              .then(function (r) { return r.ok ? r.text() : ''; })
+              .then(function (html) {
+                if (html && /<script\b[^>]*src=["']\.\/assets\//i.test(html)) {
+                  var baseDir = window.location.pathname.endsWith('/')
+                    ? window.location.pathname
+                    : window.location.pathname.replace(/[^/]*$/, '');
+                  window.location.replace(baseDir + 'docs/' + window.location.search + window.location.hash);
+                } else {
+                  showFallback(reason);
+                }
+              })
+              .catch(function () { showFallback(reason); });
+            return;
+          }
+          showFallback(reason);
+        }
+        window.__scBootError = tryRedirectOrFallback;
+        function onErr(e) {
+          if (root.childElementCount > 0) return;
+          bootError = (e && e.message) ? String(e.message) : 'Erreur de chargement du module.';
+          if (e && e.target && e.target.tagName === 'SCRIPT') {
+            tryRedirectOrFallback(bootError);
+          }
+        }
+        window.addEventListener('error', onErr, true);
+        var timer = setTimeout(function () {
+          window.removeEventListener('error', onErr, true);
+          if (root.childElementCount === 0) tryRedirectOrFallback(bootError);
+        }, 3500);
+        if (typeof MutationObserver !== 'undefined') {
+          var obs = new MutationObserver(function () {
+            if (root.childElementCount > 0) {
+              clearTimeout(timer);
+              window.removeEventListener('error', onErr, true);
+              obs.disconnect();
+            }
+          });
+          obs.observe(root, { childList: true });
+        }
+      })();
+    </script>
+  </body>
+</html>

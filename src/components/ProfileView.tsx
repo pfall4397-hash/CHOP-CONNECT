@@ -1,0 +1,1324 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  User as UserIcon,
+  ShoppingBag,
+  Store,
+  ShieldCheck,
+  Bell,
+  LogOut,
+  Sun,
+  Moon,
+  Check,
+  AlertCircle,
+  Truck,
+  Settings,
+  Lock,
+  CreditCard,
+  Ban,
+  Download,
+  MailCheck,
+  Trash2,
+  Camera,
+  QrCode,
+  MapPin,
+} from 'lucide-react';
+import { doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { useApp } from '../context/AppContext';
+import { db, logFirestoreError, OperationType } from '../firebase';
+import type { Order, PaymentMethod, UserRole } from '../types/shopconnect';
+import {
+  clampStr,
+  DEFAULT_SHOP_PLACEHOLDER,
+  formatRelativeDate,
+  formatXOF,
+  getFriendlyErrorMessage,
+  ORDER_STATUS_LABELS,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_STATUS_LABELS,
+  resolveMediaUrl,
+  sanitizeId,
+} from '../utils/format';
+import { MerchantDashboard } from './MerchantDashboard';
+import { AdminDashboard } from './AdminDashboard';
+import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
+import type { GeoCoords } from './ClientLocationQrCard';
+
+export function ProfileView() {
+  const {
+    firebaseUser,
+    userProfile,
+    myShop,
+    isAdmin,
+    theme,
+    toggleTheme,
+    setThemeMode,
+    userPreferences,
+    updateUserPreferences,
+    orders,
+    hasMoreOrders,
+    loadingMoreOrders,
+    loadMoreOrders,
+    notifications,
+    conversations,
+    cartItems,
+    clearCart,
+    logout,
+    resetPassword,
+    resendEmailVerification,
+    reloadUserVerification,
+    setIsAuthModalOpen,
+    updateUserProfile,
+    uploadMediaFile,
+    setActiveTab,
+    notifyToast,
+  } = useApp();
+
+  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'admin' | 'notifications' | 'settings'>('orders');
+  const [displayName, setDisplayName] = useState(userProfile?.displayName || firebaseUser?.displayName || '');
+  const [phone, setPhone] = useState(userProfile?.phone || '');
+  const [city, setCity] = useState(userProfile?.city || 'Dakar');
+  const [address, setAddress] = useState(userProfile?.address || '');
+  const [role, setRole] = useState<UserRole>(userProfile?.role || 'client');
+  const [disputeOrder, setDisputeOrder] = useState<Order | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const [clientGeo, setClientGeo] = useState<GeoCoords | null>(null);
+  const [locatingClient, setLocatingClient] = useState(false);
+  const [openOrderQrIds, setOpenOrderQrIds] = useState<Record<string, boolean>>({});
+  const [updatingOrderGeoId, setUpdatingOrderGeoId] = useState<string | null>(null);
+  const [courierBusyOrderId, setCourierBusyOrderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid) {
+      setClientGeo(null);
+      return;
+    }
+    try {
+      const saved = localStorage.getItem(`shopconnect_client_geo_${firebaseUser.uid}`);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<GeoCoords>;
+        if (typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
+          setClientGeo({ lat: parsed.lat, lng: parsed.lng });
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setClientGeo(null);
+  }, [firebaseUser?.uid]);
+
+  useEffect(() => {
+    if (userProfile) {
+      setDisplayName(userProfile.displayName || firebaseUser?.displayName || '');
+      setPhone(userProfile.phone || '');
+      setCity(userProfile.city || 'Dakar');
+      setAddress(userProfile.address || '');
+      setRole(userProfile.role || 'client');
+    }
+  }, [userProfile, firebaseUser]);
+
+  const rawAccountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [rawAccountPhotoUrl]);
+
+  const myPurchases = useMemo(() => {
+    if (!firebaseUser) return [];
+    return orders.filter((o) => o.buyerId === firebaseUser.uid);
+  }, [orders, firebaseUser]);
+
+  const myDeliveries = useMemo(() => {
+    if (!firebaseUser) return [];
+    return orders.filter((o) => o.courierId === firebaseUser.uid);
+  }, [orders, firebaseUser]);
+
+  if (!firebaseUser) {
+    return (
+      <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
+        <UserIcon className="w-10 h-10 text-emerald-600 mx-auto" />
+        <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+          Votre espace SHOP CONNECT
+        </h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Connectez-vous pour gérer votre profil, suivre vos commandes, accéder à votre tableau de bord commerçant ou administrer vos boutiques.
+        </p>
+        <button
+          type="button"
+          onClick={() => setIsAuthModalOpen(true)}
+          className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+        >
+          Se connecter / Créer un compte
+        </button>
+      </div>
+    );
+  }
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de modifier votre profil.', 'info');
+      return;
+    }
+    const cleanName = clampStr(displayName, 80);
+    if (!cleanName) {
+      notifyToast('Le nom complet est obligatoire.', 'error');
+      return;
+    }
+    await updateUserProfile({
+      displayName: cleanName,
+      phone,
+      city: clampStr(city, 80) || 'Dakar',
+      address,
+      role: isAdmin ? 'admin' : role,
+      themePreference: theme,
+    });
+  };
+
+  const handleCancelOrder = async (order: Order) => {
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail pour gérer vos commandes.', 'info');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'orders', order.id), {
+        orderStatus: 'cancelled',
+        updatedAt: serverTimestamp(),
+      });
+      notifyToast('Commande annulée', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible d’annuler cette commande.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    }
+  };
+
+  const handleSubmitDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant d’ouvrir une réclamation.', 'info');
+      return;
+    }
+    const cleanReason = clampStr(disputeReason, 500);
+    if (!disputeOrder || cleanReason.length < 3) {
+      notifyToast('Décrivez le motif de la réclamation (au moins 3 caractères).', 'error');
+      return;
+    }
+    try {
+      const repId = sanitizeId(`rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', disputeOrder.id), {
+        orderStatus: 'disputed',
+        disputeReason: cleanReason,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'reports', repId), {
+        id: repId,
+        reporterId: firebaseUser.uid,
+        targetType: 'order',
+        targetId: disputeOrder.id,
+        reason: cleanReason,
+        status: 'open',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setDisputeOrder(null);
+      setDisputeReason('');
+      notifyToast('Réclamation enregistrée et transmise', 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible d’enregistrer la réclamation.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${disputeOrder.id}`);
+    }
+  };
+
+  const markNotifRead = async (id: string, linkTab?: string) => {
+    if (firebaseUser.emailVerified) {
+      try {
+        await updateDoc(doc(db, 'notifications', id), { read: true });
+      } catch {
+        // ignore read sync error
+      }
+    }
+    if (
+      linkTab === 'accueil' ||
+      linkTab === 'recherche' ||
+      linkTab === 'publier' ||
+      linkTab === 'messages' ||
+      linkTab === 'profil'
+    ) {
+      setActiveTab(linkTab);
+    }
+  };
+
+  const accountPhotoUrl = avatarFailed ? '' : resolveMediaUrl(rawAccountPhotoUrl, '');
+
+  const handleProfilePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de modifier votre photo.', 'info');
+      e.target.value = '';
+      return;
+    }
+    setUploadingAvatar(true);
+    try {
+      const { url } = await uploadMediaFile(file);
+      const cleanUrl = clampStr(url, 300);
+      await updateUserProfile({ photoUrl: cleanUrl });
+      if (myShop && (!myShop.logoUrl || myShop.logoUrl === DEFAULT_SHOP_PLACEHOLDER)) {
+        await updateDoc(doc(db, 'shops', myShop.id), {
+          logoUrl: cleanUrl,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Erreur téléversement photo'), 'error');
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* User Summary Bar */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          {accountPhotoUrl ? (
+            <img
+              src={accountPhotoUrl}
+              alt={userProfile?.displayName || 'Profil'}
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarFailed(true)}
+              className="w-14 h-14 rounded-2xl object-cover border border-slate-200 dark:border-slate-700"
+            />
+          ) : (
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center font-bold text-lg">
+              {(userProfile?.displayName || 'U').slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              {userProfile?.displayName || firebaseUser.displayName || 'Utilisateur'}
+            </h2>
+            <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+              <span>{firebaseUser.email}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-semibold text-emerald-600 uppercase">
+                {isAdmin
+                  ? 'Administrateur'
+                  : userProfile?.role === 'merchant'
+                    ? 'Commerçant'
+                    : userProfile?.role === 'courier'
+                      ? 'Livreur'
+                      : 'Client'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <LogOut className="w-4 h-4" />
+            Déconnexion
+          </button>
+        </div>
+      </section>
+
+      {!firebaseUser.emailVerified && (
+        <section className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-2xl p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                Vérifiez votre adresse e-mail pour activer toutes les actions
+              </p>
+              <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+                Confirmez {firebaseUser.email} via le lien de confirmation envoyé par Firebase.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={securityBusy}
+                onClick={async () => {
+                  setSecurityBusy(true);
+                  try {
+                    await reloadUserVerification();
+                  } catch (err) {
+                    notifyToast(err instanceof Error ? err.message : 'Vérification impossible', 'error');
+                  } finally {
+                    setSecurityBusy(false);
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              >
+                J’ai vérifié le lien
+              </button>
+              <button
+                type="button"
+                disabled={securityBusy}
+                onClick={async () => {
+                  setSecurityBusy(true);
+                  try {
+                    await resendEmailVerification();
+                  } catch (err) {
+                    notifyToast(err instanceof Error ? err.message : 'Erreur d’envoi', 'error');
+                  } finally {
+                    setSecurityBusy(false);
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-semibold"
+              >
+                Renvoyer le lien
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Sub-Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setSubTab('orders')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+            subTab === 'orders'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <ShoppingBag className="w-4 h-4" />
+          Mes commandes ({myPurchases.length})
+        </button>
+        {(userProfile?.role === 'courier' || myDeliveries.length > 0) && (
+          <button
+            type="button"
+            onClick={() => setSubTab('courier')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              subTab === 'courier'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <Truck className="w-4 h-4" />
+            Mes livraisons ({myDeliveries.length})
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setSubTab('merchant')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+            subTab === 'merchant'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <Store className="w-4 h-4" />
+          Tableau de bord Commerçant
+        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setSubTab('admin')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              subTab === 'admin'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            Administration
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setSubTab('notifications')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+            subTab === 'notifications'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <Bell className="w-4 h-4" />
+          Notifications ({notifications.filter((n) => !n.read).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('account')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+            subTab === 'account'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <UserIcon className="w-4 h-4" />
+          Mon profil
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('settings')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+            subTab === 'settings'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+          }`}
+        >
+          <Settings className="w-4 h-4" />
+          Paramètres
+        </button>
+      </div>
+
+      {/* Tab Contents */}
+      {subTab === 'orders' && (
+        <div className="space-y-4">
+          <ClientLocationQrCard
+            title="QR Code de localisation client"
+            subtitle="Partagez ce QR Code avec le livreur ou la boutique pour qu’ils trouvent votre position exacte."
+            lat={clientGeo?.lat}
+            lng={clientGeo?.lng}
+            address={address || userProfile?.address}
+            city={city || userProfile?.city}
+            locating={locatingClient}
+            onCaptureGps={async () => {
+              setLocatingClient(true);
+              try {
+                const coords = await requestBrowserLocation();
+                setClientGeo(coords);
+                try {
+                  localStorage.setItem(`shopconnect_client_geo_${firebaseUser.uid}`, JSON.stringify(coords));
+                } catch {
+                  // ignore storage errors
+                }
+                notifyToast('Position GPS enregistrée sur votre QR Code !', 'success');
+              } catch (err) {
+                notifyToast(err instanceof Error ? err.message : 'Localisation impossible', 'error');
+              } finally {
+                setLocatingClient(false);
+              }
+            }}
+          />
+
+          {myPurchases.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-500">
+              Vous n’avez pas encore passé de commande.
+            </div>
+          ) : (
+            myPurchases.map((order) => {
+              const statusMeta = ORDER_STATUS_LABELS[order.orderStatus] || { label: order.orderStatus, tone: '' };
+              const showOrderQr = Boolean(openOrderQrIds[order.id]);
+              const canUpdateOrderGps =
+                firebaseUser.emailVerified &&
+                (order.orderStatus === 'pending' ||
+                  order.orderStatus === 'confirmed' ||
+                  order.orderStatus === 'preparing' ||
+                  order.orderStatus === 'in_delivery');
+              return (
+                <div
+                  key={order.id}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <span className="font-mono-num font-bold">#{order.id.slice(-8)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold truncate">{order.shopName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={`font-semibold ${statusMeta.tone}`}>{statusMeta.label}</span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod} (
+                        {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}) ·{' '}
+                        {formatRelativeDate(order.createdAt)}
+                      </p>
+                    </div>
+                    <p className="text-base font-mono-num font-bold text-emerald-600 shrink-0">
+                      {formatXOF(order.totalAmount)}
+                    </p>
+                  </div>
+
+                  {/* Delivery Progress Track */}
+                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] text-center">
+                    {['pending', 'confirmed', 'in_delivery', 'delivered'].map((step, i) => {
+                      const orderIdx =
+                        order.orderStatus === 'pending'
+                          ? 0
+                          : order.orderStatus === 'confirmed' || order.orderStatus === 'preparing'
+                            ? 1
+                            : order.orderStatus === 'in_delivery'
+                              ? 2
+                              : order.orderStatus === 'delivered'
+                                ? 3
+                                : -1;
+                      const reached = orderIdx >= i;
+                      return (
+                        <div key={step} className="space-y-1">
+                          <div className={`h-1.5 rounded-full ${reached ? 'bg-emerald-600' : 'bg-slate-200 dark:bg-slate-800'}`} />
+                          <span className={reached ? 'font-semibold text-slate-900 dark:text-slate-100' : 'text-slate-400'}>
+                            {step === 'pending' ? 'Commandée' : step === 'confirmed' ? 'Préparation' : step === 'in_delivery' ? 'En route' : 'Livrée'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">
+                      {order.deliveryAddress}, {order.deliveryCity}
+                      {typeof order.deliveryLat === 'number' && typeof order.deliveryLng === 'number'
+                        ? ` · GPS (${order.deliveryLat.toFixed(4)}, ${order.deliveryLng.toFixed(4)})`
+                        : ''}
+                    </span>
+                  </p>
+
+                  {order.courierName && (
+                    <p className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <Truck className="w-3.5 h-3.5 text-emerald-600" />
+                      Livreur assigné : <span className="font-semibold">{order.courierName}</span>
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <span className="text-xs text-slate-500">
+                      {order.items.map((it) => `${it.quantity}× ${it.title}`).join(', ')}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenOrderQrIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        {showOrderQr ? 'Masquer QR position' : 'QR localisation'}
+                      </button>
+
+                      {order.orderStatus === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => handleCancelOrder(order)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                        >
+                          Annuler
+                        </button>
+                      )}
+                      {order.orderStatus === 'delivered' && (
+                        <button
+                          type="button"
+                          onClick={() => setDisputeOrder(order)}
+                          className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          Retour / Réclamation
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {showOrderQr && (
+                    <ClientLocationQrCard
+                      compact
+                      title={`QR Livraison #${order.id.slice(-8)}`}
+                      subtitle="Présentez ou envoyez ce QR Code au livreur pour confirmer votre point de livraison."
+                      lat={order.deliveryLat ?? clientGeo?.lat}
+                      lng={order.deliveryLng ?? clientGeo?.lng}
+                      address={order.deliveryAddress}
+                      city={order.deliveryCity}
+                      locating={updatingOrderGeoId === order.id}
+                      onCaptureGps={
+                        canUpdateOrderGps
+                          ? async () => {
+                              setUpdatingOrderGeoId(order.id);
+                              try {
+                                const coords = await requestBrowserLocation();
+                                setClientGeo(coords);
+                                try {
+                                  localStorage.setItem(
+                                    `shopconnect_client_geo_${firebaseUser.uid}`,
+                                    JSON.stringify(coords),
+                                  );
+                                } catch {
+                                  // ignore
+                                }
+                                await updateDoc(doc(db, 'orders', order.id), {
+                                  deliveryLat: coords.lat,
+                                  deliveryLng: coords.lng,
+                                  updatedAt: serverTimestamp(),
+                                });
+                                notifyToast('Position GPS de la commande mise à jour !', 'success');
+                              } catch (err) {
+                                notifyToast(
+                                  getFriendlyErrorMessage(err, 'Impossible de mettre à jour la position GPS.'),
+                                  'error',
+                                );
+                                if ((err as { code?: string })?.code === 'permission-denied') {
+                                  logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+                                }
+                              } finally {
+                                setUpdatingOrderGeoId(null);
+                              }
+                            }
+                          : undefined
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })
+          )}
+
+          {hasMoreOrders && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                disabled={loadingMoreOrders}
+                onClick={() => {
+                  void loadMoreOrders();
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                {loadingMoreOrders ? 'Chargement...' : 'Charger plus de commandes'}
+              </button>
+            </div>
+          )}
+
+          {disputeOrder && (
+            <form
+              onSubmit={handleSubmitDispute}
+              className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 rounded-2xl p-5 space-y-3"
+            >
+              <h3 className="text-sm font-bold text-rose-600">
+                Ouvrir une réclamation pour #{disputeOrder.id.slice(-8)}
+              </h3>
+              <textarea
+                rows={3}
+                required
+                value={disputeReason}
+                onChange={(e) => setDisputeReason(e.target.value)}
+                placeholder="Décrivez le motif du retour ou de la réclamation..."
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              />
+              <div className="flex gap-2">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold">
+                  Envoyer la réclamation
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisputeOrder(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                >
+                  Annuler
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {subTab === 'courier' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Espace Livreur · Mes courses assignées
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Partagez votre identifiant aux commerçants pour recevoir des livraisons :{' '}
+                <span className="font-mono-num font-semibold text-slate-700 dark:text-slate-200">
+                  {firebaseUser.uid}
+                </span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard?.writeText(firebaseUser.uid);
+                  notifyToast('Identifiant livreur copié !', 'success');
+                } catch {
+                  notifyToast(firebaseUser.uid, 'info');
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              Copier mon ID livreur
+            </button>
+          </div>
+
+          {myDeliveries.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-500">
+              Aucune livraison ne vous est assignée pour le moment.
+            </div>
+          ) : (
+            myDeliveries.map((order) => {
+              const statusMeta = ORDER_STATUS_LABELS[order.orderStatus] || { label: order.orderStatus, tone: '' };
+              const showOrderQr = Boolean(openOrderQrIds[`courier_${order.id}`]);
+              const isBusy = courierBusyOrderId === order.id;
+              return (
+                <div
+                  key={order.id}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <span className="font-mono-num font-bold">#{order.id.slice(-8)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold truncate">{order.shopName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={`font-semibold ${statusMeta.tone}`}>{statusMeta.label}</span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 font-medium">
+                        Client : {order.buyerName} · {order.buyerPhone}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod} (
+                        {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}) ·{' '}
+                        {formatRelativeDate(order.createdAt)}
+                      </p>
+                    </div>
+                    <p className="text-base font-mono-num font-bold text-emerald-600 shrink-0">
+                      {formatXOF(order.totalAmount)}
+                    </p>
+                  </div>
+
+                  <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">
+                      {order.deliveryAddress}, {order.deliveryCity}
+                      {typeof order.deliveryLat === 'number' && typeof order.deliveryLng === 'number'
+                        ? ` · GPS (${order.deliveryLat.toFixed(4)}, ${order.deliveryLng.toFixed(4)})`
+                        : ''}
+                    </span>
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <span className="text-xs text-slate-500">
+                      {order.items.map((it) => `${it.quantity}× ${it.title}`).join(', ')}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenOrderQrIds((prev) => ({ ...prev, [`courier_${order.id}`]: !prev[`courier_${order.id}`] }))
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        {showOrderQr ? 'Masquer QR' : 'QR client'}
+                      </button>
+
+                      {(order.orderStatus === 'confirmed' || order.orderStatus === 'preparing') && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            if (!firebaseUser.emailVerified) return;
+                            setCourierBusyOrderId(order.id);
+                            try {
+                              await updateDoc(doc(db, 'orders', order.id), {
+                                orderStatus: 'in_delivery',
+                                updatedAt: serverTimestamp(),
+                              });
+                              notifyToast('Livraison démarrée (En cours)', 'success');
+                            } catch (err) {
+                              notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour la livraison.'), 'error');
+                              logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+                            } finally {
+                              setCourierBusyOrderId(null);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          Démarrer la livraison
+                        </button>
+                      )}
+
+                      {order.orderStatus === 'in_delivery' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            if (!firebaseUser.emailVerified) return;
+                            setCourierBusyOrderId(order.id);
+                            try {
+                              await updateDoc(doc(db, 'orders', order.id), {
+                                orderStatus: 'delivered',
+                                paymentStatus: order.paymentMethod === 'cod' ? 'paid' : order.paymentStatus,
+                                updatedAt: serverTimestamp(),
+                              });
+                              notifyToast('Livraison confirmée comme livrée !', 'success');
+                            } catch (err) {
+                              notifyToast(getFriendlyErrorMessage(err, 'Impossible de finaliser la livraison.'), 'error');
+                              logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+                            } finally {
+                              setCourierBusyOrderId(null);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          Confirmer livrée
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {showOrderQr && (
+                    <ClientLocationQrCard
+                      compact
+                      title={`Itinéraire livraison #${order.id.slice(-8)}`}
+                      subtitle="Scannez pour ouvrir la position GPS exacte du client."
+                      lat={order.deliveryLat}
+                      lng={order.deliveryLng}
+                      address={order.deliveryAddress}
+                      city={order.deliveryCity}
+                    />
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {subTab === 'merchant' && <MerchantDashboard />}
+      {subTab === 'admin' && isAdmin && <AdminDashboard />}
+
+      {subTab === 'notifications' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800">
+          {notifications.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">Aucune notification pour le moment.</div>
+          ) : (
+            notifications.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => markNotifRead(n.id, n.linkTab)}
+                className={`w-full text-left p-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                  n.read ? 'opacity-70' : 'bg-emerald-50/40 dark:bg-emerald-950/20'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{n.title}</p>
+                  <span className="text-[11px] text-slate-400 shrink-0">{formatRelativeDate(n.createdAt)}</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      {subTab === 'account' && (
+        <form
+          onSubmit={handleSaveProfile}
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-2xl space-y-4"
+        >
+          <h3 className="text-base font-bold">Informations personnelles</h3>
+          <div className="flex flex-wrap items-center gap-4 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            {accountPhotoUrl ? (
+              <img
+                src={accountPhotoUrl}
+                alt={userProfile?.displayName || 'Profil'}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="w-16 h-16 rounded-full object-cover border border-slate-200 dark:border-slate-700"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center font-bold text-lg">
+                {(userProfile?.displayName || 'U').slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Photo de profil du compte
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="cursor-pointer px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5" />
+                  {uploadingAvatar ? 'Envoi...' : 'Changer ma photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingAvatar}
+                    className="hidden"
+                    onChange={handleProfilePhotoUpload}
+                  />
+                </label>
+                {myShop && accountPhotoUrl && myShop.logoUrl !== accountPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!firebaseUser.emailVerified) {
+                        notifyToast('Veuillez vérifier votre e-mail avant de modifier votre boutique.', 'info');
+                        return;
+                      }
+                      try {
+                        await updateDoc(doc(db, 'shops', myShop.id), {
+                          logoUrl: clampStr(accountPhotoUrl, 300),
+                          updatedAt: serverTimestamp(),
+                        });
+                        notifyToast('Photo du compte appliquée à votre boutique', 'success');
+                      } catch (err) {
+                        notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour le logo.'), 'error');
+                        logFirestoreError(err, OperationType.UPDATE, `shops/${myShop.id}`);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    Appliquer à ma boutique
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Nom complet</label>
+              <input
+                type="text"
+                required
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Téléphone</label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+221 77 ..."
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Ville</label>
+              <input
+                type="text"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Type de compte</label>
+              <select
+                value={role}
+                disabled={isAdmin}
+                onChange={(e) => setRole(e.target.value as UserRole)}
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="client">Client</option>
+                <option value="merchant">Commerçant</option>
+                <option value="courier">Livreur</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Adresse de livraison par défaut</label>
+            <input
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="Ex : Sacré-Cœur 3, Villa 45"
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+          </div>
+          <button
+            type="submit"
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center gap-2"
+          >
+            <Check className="w-4 h-4" />
+            Enregistrer mes informations
+          </button>
+        </form>
+      )}
+
+      {subTab === 'settings' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Apparence & Thème */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center gap-2">
+              <Sun className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-base font-bold">Apparence de l’application</h3>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Choisissez le thème d’affichage enregistré pour votre compte.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setThemeMode('light');
+                  if (firebaseUser.emailVerified) {
+                    void updateUserProfile({ themePreference: 'light' });
+                  }
+                }}
+                className={`p-3.5 rounded-xl border text-left transition-colors flex items-center gap-3 ${
+                  theme === 'light'
+                    ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30'
+                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                }`}
+              >
+                <Sun className="w-5 h-5 text-amber-500 shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold">Mode clair</p>
+                  <p className="text-[11px] text-slate-500">Lumineux et contrasté</p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setThemeMode('dark');
+                  if (firebaseUser.emailVerified) {
+                    void updateUserProfile({ themePreference: 'dark' });
+                  }
+                }}
+                className={`p-3.5 rounded-xl border text-left transition-colors flex items-center gap-3 ${
+                  theme === 'dark'
+                    ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30'
+                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                }`}
+              >
+                <Moon className="w-5 h-5 text-indigo-400 shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold">Mode sombre</p>
+                  <p className="text-[11px] text-slate-500">Confort visuel nocturne</p>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          {/* Paiement par défaut */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-base font-bold">Moyen de paiement par défaut</h3>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Pré-sélectionné automatiquement lors de la validation de votre panier.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(['wave', 'cod'] as PaymentMethod[]).map((method) => {
+                const active = userPreferences.defaultPaymentMethod === method;
+                const info = PAYMENT_METHOD_LABELS[method];
+                return (
+                  <button
+                    key={method}
+                    type="button"
+                    onClick={() => {
+                      updateUserPreferences({ defaultPaymentMethod: method });
+                      notifyToast(`Paiement favori : ${info.label}`, 'success');
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 ${
+                      active
+                        ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate">{info.label}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{info.subtitle}</p>
+                    </div>
+                    {active && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Confidentialité & Sécurité */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 lg:col-span-2">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-emerald-600" />
+                <h3 className="text-base font-bold">Sécurité & Données</h3>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold flex items-center gap-1.5">
+                      <MailCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      Vérification de l’adresse e-mail
+                    </p>
+                    <p className="text-[11px] text-slate-500">{firebaseUser.email}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {firebaseUser.emailVerified ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 text-[11px] font-semibold">
+                        E-mail vérifié
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={securityBusy}
+                          onClick={async () => {
+                            setSecurityBusy(true);
+                            try {
+                              await reloadUserVerification();
+                            } catch (err) {
+                              notifyToast(err instanceof Error ? err.message : 'Vérification impossible', 'error');
+                            } finally {
+                              setSecurityBusy(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                        >
+                          J’ai vérifié le lien
+                        </button>
+                        <button
+                          type="button"
+                          disabled={securityBusy}
+                          onClick={async () => {
+                            setSecurityBusy(true);
+                            try {
+                              await resendEmailVerification();
+                            } catch (err) {
+                              notifyToast(err instanceof Error ? err.message : 'Erreur d’envoi', 'error');
+                            } finally {
+                              setSecurityBusy(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold"
+                        >
+                          Renvoyer le lien
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {firebaseUser.email && (
+                  <button
+                    type="button"
+                    disabled={securityBusy}
+                    onClick={async () => {
+                      if (!firebaseUser.email) return;
+                      setSecurityBusy(true);
+                      try {
+                        await resetPassword(firebaseUser.email);
+                      } catch (err) {
+                        notifyToast(err instanceof Error ? err.message : 'Erreur lors de la demande', 'error');
+                      } finally {
+                        setSecurityBusy(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Réinitialiser le mot de passe
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const exportPayload = {
+                      exportedAt: new Date().toISOString(),
+                      profile: userProfile,
+                      preferences: userPreferences,
+                      ordersCount: myPurchases.length,
+                      orders: myPurchases,
+                    };
+                    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+                      type: 'application/json',
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `shopconnect-donnees-${firebaseUser.uid.slice(0, 8)}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    notifyToast('Export de vos données téléchargé', 'success');
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Exporter mes données
+                </button>
+
+                {cartItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearCart();
+                      notifyToast('Panier vidé', 'info');
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Vider le panier ({cartItems.reduce((s, i) => s + i.quantity, 0)})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Utilisateurs bloqués */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+              <div className="flex items-center gap-2">
+                <Ban className="w-4 h-4 text-rose-600" />
+                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                  Utilisateurs bloqués ({userProfile?.blockedUserIds?.length || 0})
+                </h4>
+              </div>
+              {!userProfile?.blockedUserIds || userProfile.blockedUserIds.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Aucun utilisateur bloqué dans votre messagerie.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-40 overflow-y-auto">
+                  {userProfile.blockedUserIds.map((blockedId) => {
+                    const conv = conversations.find((c) => c.participantIds.includes(blockedId));
+                    const label = conv?.participantNames?.[blockedId] || conv?.shopName || `Utilisateur ${blockedId.slice(0, 8)}`;
+                    return (
+                      <div
+                        key={blockedId}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+                      >
+                        <span className="font-medium truncate">{label}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = (userProfile.blockedUserIds || []).filter((id) => id !== blockedId);
+                            void updateUserProfile({ blockedUserIds: next });
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold hover:bg-white dark:hover:bg-slate-900 shrink-0"
+                        >
+                          Débloquer
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

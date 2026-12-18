@@ -1,0 +1,605 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Store, TrendingUp, Package, Users, Truck, Check, RotateCcw, QrCode, MapPin } from 'lucide-react';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type DocumentSnapshot,
+} from 'firebase/firestore';
+import { useApp } from '../context/AppContext';
+import { db, logFirestoreError, OperationType } from '../firebase';
+import type { Order, OrderStatus } from '../types/shopconnect';
+import {
+  clampStr,
+  formatRelativeDate,
+  formatXOF,
+  getFriendlyErrorMessage,
+  ORDER_STATUS_LABELS,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_STATUS_LABELS,
+  sanitizeId,
+} from '../utils/format';
+import { ClientLocationQrCard } from './ClientLocationQrCard';
+
+export function MerchantDashboard() {
+  const {
+    myShop,
+    products,
+    orders,
+    hasMoreOrders,
+    loadingMoreOrders,
+    loadMoreOrders,
+    firebaseUser,
+    commissionRate,
+    notifyToast,
+    setActiveTab,
+  } = useApp();
+
+  const [shopName, setShopName] = useState(myShop?.name || '');
+  const [shopDesc, setShopDesc] = useState(myShop?.description || '');
+  const [shopPhone, setShopPhone] = useState(myShop?.phone || '');
+  const [shopCity, setShopCity] = useState(myShop?.city || '');
+  const [shopWaveUrl, setShopWaveUrl] = useState(myShop?.waveBusinessUrl || '');
+  const [savingShop, setSavingShop] = useState(false);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [courierDrafts, setCourierDrafts] = useState<Record<string, string>>({});
+  const [courierIdDrafts, setCourierIdDrafts] = useState<Record<string, string>>({});
+  const [openQrOrderIds, setOpenQrOrderIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (myShop) {
+      setShopName(myShop.name || '');
+      setShopDesc(myShop.description || '');
+      setShopPhone(myShop.phone || '');
+      setShopCity(myShop.city || '');
+      setShopWaveUrl(myShop.waveBusinessUrl || '');
+    }
+  }, [myShop]);
+
+  const myProducts = useMemo(() => {
+    if (!myShop || !firebaseUser) return [];
+    return products.filter((p) => p.shopId === myShop.id && p.ownerId === firebaseUser.uid);
+  }, [products, myShop, firebaseUser]);
+
+  const myOrders = useMemo(() => {
+    if (!myShop || !firebaseUser) return [];
+    return orders.filter((o) => o.shopId === myShop.id && o.shopOwnerId === firebaseUser.uid);
+  }, [orders, myShop, firebaseUser]);
+
+  const stats = useMemo(() => {
+    const validOrders = myOrders.filter((o) => o.orderStatus !== 'cancelled' && o.orderStatus !== 'refunded');
+    const grossRevenue = validOrders.reduce((s, o) => s + o.totalAmount, 0);
+    const totalCommission = validOrders.reduce((s, o) => s + (o.commissionAmount || Math.round(o.subtotal * commissionRate)), 0);
+    const netRevenue = Math.max(0, grossRevenue - totalCommission);
+    const availableStock = myProducts.reduce((s, p) => s + p.stock, 0);
+    const soldCount = myProducts.reduce((s, p) => s + (p.soldCount || 0), 0);
+    const uniqueCustomers = new Set(myOrders.map((o) => o.buyerId)).size;
+    return {
+      grossRevenue,
+      netRevenue,
+      ordersCount: myOrders.length,
+      availableStock,
+      soldCount,
+      uniqueCustomers,
+    };
+  }, [myOrders, myProducts, commissionRate]);
+
+  // Build SVG bar data by order status / category
+  const chartBars = useMemo(() => {
+    const buckets = [
+      { label: 'En attente', count: myOrders.filter((o) => o.orderStatus === 'pending').length },
+      { label: 'Confirmées', count: myOrders.filter((o) => o.orderStatus === 'confirmed' || o.orderStatus === 'preparing').length },
+      { label: 'Livraison', count: myOrders.filter((o) => o.orderStatus === 'in_delivery').length },
+      { label: 'Livrées', count: myOrders.filter((o) => o.orderStatus === 'delivered').length },
+    ];
+    const maxCount = Math.max(1, ...buckets.map((b) => b.count));
+    return buckets.map((b) => ({ ...b, pct: Math.round((b.count / maxCount) * 100) }));
+  }, [myOrders]);
+
+  if (!myShop) {
+    return (
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
+        <Store className="w-10 h-10 text-emerald-600 mx-auto" />
+        <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          Vous n’avez pas encore créé de boutique
+        </h3>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Rendez-vous dans l’onglet Publier pour configurer votre boutique indépendante en quelques secondes.
+        </p>
+        <button
+          type="button"
+          onClick={() => setActiveTab('publier')}
+          className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+        >
+          Créer ma boutique
+        </button>
+      </div>
+    );
+  }
+
+  const handleSaveShop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de modifier votre boutique.', 'info');
+      return;
+    }
+    const cleanWaveUrl = clampStr(shopWaveUrl, 300);
+    if (cleanWaveUrl) {
+      try {
+        const parsed = new URL(cleanWaveUrl);
+        if (
+          parsed.protocol !== 'https:' ||
+          (parsed.hostname !== 'pay.wave.com' && parsed.hostname !== 'checkout.wave.com')
+        ) {
+          notifyToast('Le lien Wave Business doit commencer par https://pay.wave.com/', 'error');
+          return;
+        }
+      } catch {
+        notifyToast('Lien Wave Business invalide (ex : https://pay.wave.com/m/boutique)', 'error');
+        return;
+      }
+    }
+    const cleanName = clampStr(shopName || myShop.name, 80);
+    if (cleanName.length < 2) {
+      notifyToast('Le nom de la boutique doit contenir au moins 2 caractères.', 'error');
+      return;
+    }
+    setSavingShop(true);
+    try {
+      await updateDoc(doc(db, 'shops', myShop.id), {
+        name: cleanName,
+        description: clampStr(shopDesc, 600),
+        phone: clampStr(shopPhone, 30),
+        city: clampStr(shopCity, 80) || myShop.city || 'Dakar',
+        waveBusinessUrl: cleanWaveUrl,
+        updatedAt: serverTimestamp(),
+      });
+      notifyToast('Paramètres de la boutique et Wave Business enregistrés', 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour la boutique.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `shops/${myShop.id}`);
+    } finally {
+      setSavingShop(false);
+    }
+  };
+
+  const resolveOrderPaymentDoc = async (order: Order): Promise<DocumentSnapshot | null> => {
+    if (!firebaseUser) return null;
+    if (order.paymentId) {
+      const snap = await getDoc(doc(db, 'payments', order.paymentId)).catch(() => null);
+      if (snap?.exists()) return snap;
+    }
+    const deterministicId = sanitizeId(`pay_${order.id}`);
+    const deterministicSnap = await getDoc(doc(db, 'payments', deterministicId)).catch(() => null);
+    if (deterministicSnap?.exists()) return deterministicSnap;
+
+    const legacySnap = await getDocs(
+      query(
+        collection(db, 'payments'),
+        where('shopOwnerId', '==', firebaseUser.uid),
+        where('orderId', '==', order.id),
+        limit(1),
+      ),
+    ).catch(() => null);
+    return legacySnap && !legacySnap.empty ? legacySnap.docs[0] : null;
+  };
+
+  const handleAdvanceOrder = async (order: Order, nextStatus: OrderStatus) => {
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail pour gérer les commandes.', 'info');
+      return;
+    }
+    const courierName = courierDrafts[order.id] ?? order.courierName ?? '';
+    const rawCourierId = (courierIdDrafts[order.id] ?? order.courierId ?? '').trim();
+    const nextCourierId = rawCourierId ? sanitizeId(rawCourierId) : '';
+    const markCodPaid = nextStatus === 'delivered' && order.paymentMethod === 'cod';
+    const statusLabel = ORDER_STATUS_LABELS[nextStatus]?.label || nextStatus;
+    setBusyOrderId(order.id);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', order.id), {
+        orderStatus: nextStatus,
+        courierId: nextCourierId,
+        courierName: clampStr(courierName, 80),
+        paymentStatus: markCodPaid ? 'paid' : order.paymentStatus,
+        updatedAt: serverTimestamp(),
+      });
+      if (markCodPaid) {
+        const payDoc = await resolveOrderPaymentDoc(order);
+        if (payDoc?.exists() && payDoc.data()?.status !== 'refunded' && payDoc.data()?.status !== 'succeeded') {
+          batch.update(payDoc.ref, {
+            status: 'succeeded',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      batch.set(doc(db, 'notifications', notifId), {
+        id: notifId,
+        recipientId: order.buyerId,
+        senderId: firebaseUser.uid,
+        orderId: order.id,
+        title: `Commande #${order.id.slice(-8)} : ${statusLabel}`,
+        body: clampStr(
+          `${myShop.name} a mis à jour votre commande (${statusLabel})${courierName ? ` · Livreur : ${courierName}` : ''}.`,
+          300,
+        ),
+        type: 'order',
+        linkTab: 'profil',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      notifyToast(`Commande mise à jour : ${statusLabel}`, 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour cette commande.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleRefundOrder = async (order: Order) => {
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de rembourser une commande.', 'info');
+      return;
+    }
+    setBusyOrderId(order.id);
+    try {
+      const payDoc = await resolveOrderPaymentDoc(order);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', order.id), {
+        orderStatus: 'refunded',
+        paymentStatus: 'refunded',
+        updatedAt: serverTimestamp(),
+      });
+      if (payDoc?.exists() && payDoc.data()?.status !== 'refunded') {
+        batch.update(payDoc.ref, {
+          status: 'refunded',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      batch.set(doc(db, 'notifications', notifId), {
+        id: notifId,
+        recipientId: order.buyerId,
+        senderId: firebaseUser.uid,
+        orderId: order.id,
+        title: `Commande #${order.id.slice(-8)} remboursée`,
+        body: clampStr(
+          `${myShop.name} a validé le remboursement de ${formatXOF(order.totalAmount)}.`,
+          300,
+        ),
+        type: 'order',
+        linkTab: 'profil',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      notifyToast('Commande remboursée', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de rembourser cette commande.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* KPI Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Chiffre d’affaires</p>
+          <p className="text-base sm:text-lg font-mono-num font-bold text-slate-900 dark:text-slate-100 mt-1 truncate">
+            {formatXOF(stats.grossRevenue)}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Revenus nets</p>
+          <p className="text-base sm:text-lg font-mono-num font-bold text-emerald-600 dark:text-emerald-400 mt-1 truncate">
+            {formatXOF(stats.netRevenue)}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Commandes</p>
+          <p className="text-base sm:text-lg font-mono-num font-bold text-slate-900 dark:text-slate-100 mt-1">
+            {stats.ordersCount}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Stock dispo</p>
+          <p className="text-base sm:text-lg font-mono-num font-bold text-slate-900 dark:text-slate-100 mt-1">
+            {stats.availableStock}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Produits vendus</p>
+          <p className="text-base sm:text-lg font-mono-num font-bold text-slate-900 dark:text-slate-100 mt-1">
+            {stats.soldCount}
+          </p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">Clients uniques</p>
+          <p className="text-base sm:text-lg font-mono-num font-bold text-slate-900 dark:text-slate-100 mt-1">
+            {stats.uniqueCustomers}
+          </p>
+        </div>
+      </div>
+
+      {/* Chart + Shop Settings */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-emerald-600" />
+              Répartition des commandes
+            </h3>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Temps réel</span>
+          </div>
+          <svg viewBox="0 0 400 160" className="w-full h-40" role="img" aria-label="Répartition des commandes par statut">
+            {chartBars.map((bar, idx) => {
+              const x = 30 + idx * 92;
+              const h = bar.count === 0 ? 4 : Math.max(12, Math.round((bar.pct / 100) * 95));
+              const y = 120 - h;
+              return (
+                <g key={bar.label}>
+                  <rect
+                    x={x}
+                    y={y}
+                    width={52}
+                    height={h}
+                    rx={bar.count === 0 ? 2 : 8}
+                    className={bar.count === 0 ? 'fill-slate-200 dark:fill-slate-800' : 'fill-emerald-600/90'}
+                  />
+                  <text x={x + 26} y={y - 6} textAnchor="middle" className="fill-slate-700 dark:fill-slate-200 text-[11px] font-semibold">
+                    {bar.count}
+                  </text>
+                  <text x={x + 26} y={142} textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[10px]">
+                    {bar.label}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        <form
+          onSubmit={handleSaveShop}
+          className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3"
+        >
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Store className="w-4 h-4 text-emerald-600" />
+            Paramètres de ma boutique
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={shopName}
+              onChange={(e) => setShopName(e.target.value)}
+              placeholder="Nom de boutique"
+              className="px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+            <input
+              type="text"
+              value={shopCity}
+              onChange={(e) => setShopCity(e.target.value)}
+              placeholder="Ville"
+              className="px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+          </div>
+          <input
+            type="tel"
+            value={shopPhone}
+            onChange={(e) => setShopPhone(e.target.value)}
+            placeholder="Téléphone"
+            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+          />
+          <div>
+            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Lien marchand Wave Business (optionnel)
+            </label>
+            <input
+              type="url"
+              value={shopWaveUrl}
+              onChange={(e) => setShopWaveUrl(e.target.value)}
+              placeholder="https://pay.wave.com/m/votre-boutique"
+              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+            />
+          </div>
+          <textarea
+            rows={2}
+            value={shopDesc}
+            onChange={(e) => setShopDesc(e.target.value)}
+            placeholder="Description"
+            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+          />
+          <button
+            type="submit"
+            disabled={savingShop}
+            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <Check className="w-3.5 h-3.5" />
+            {savingShop ? 'Enregistrement...' : 'Mettre à jour la boutique'}
+          </button>
+        </form>
+      </div>
+
+      {/* Orders & Courier Dispatch Table */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Package className="w-4 h-4 text-emerald-600" />
+            Commandes reçues & Livreurs ({myOrders.length})
+          </h3>
+        </div>
+        {myOrders.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            Aucune commande reçue pour cette boutique pour le moment.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {myOrders.map((order) => {
+              const statusMeta = ORDER_STATUS_LABELS[order.orderStatus] || { label: order.orderStatus, tone: '' };
+              const isBusy = busyOrderId === order.id;
+              const showClientQr = Boolean(openQrOrderIds[order.id]);
+              const hasGps = typeof order.deliveryLat === 'number' && typeof order.deliveryLng === 'number';
+              return (
+                <div key={order.id} className="p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
+                          #{order.id.slice(-8)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className={`font-semibold ${statusMeta.tone}`}>{statusMeta.label}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-500">
+                          {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod} (
+                          {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus})
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-500">{formatRelativeDate(order.createdAt)}</span>
+                      </div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {order.buyerName} · {order.buyerPhone}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>
+                          Livraison : {order.deliveryAddress}, {order.deliveryCity}
+                          {hasGps && order.deliveryLat !== undefined && order.deliveryLng !== undefined
+                            ? ` (GPS ${order.deliveryLat.toFixed(4)}, ${order.deliveryLng.toFixed(4)})`
+                            : ''}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Total :{' '}
+                          <span className="font-mono-num font-semibold text-emerald-600">
+                            {formatXOF(order.totalAmount)}
+                          </span>
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenQrOrderIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        {showClientQr ? 'Masquer QR' : 'QR Localisation'}
+                      </button>
+
+                      <div className="relative flex-1 sm:flex-initial min-w-[140px]">
+                        <Truck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                        <input
+                          type="text"
+                          value={courierDrafts[order.id] ?? order.courierName ?? ''}
+                          onChange={(e) =>
+                            setCourierDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                          }
+                          placeholder="Nom du livreur"
+                          className="pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 w-full sm:w-40"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={courierIdDrafts[order.id] ?? order.courierId ?? ''}
+                        onChange={(e) =>
+                          setCourierIdDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                        }
+                        placeholder="ID livreur (UID)"
+                        title="Identifiant UID du compte livreur pour afficher la course dans son espace Livraisons"
+                        className="px-2.5 py-1.5 text-xs font-mono-num rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 w-full sm:w-36"
+                      />
+
+                      {order.orderStatus === 'pending' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAdvanceOrder(order, 'confirmed')}
+                          className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          Confirmer
+                        </button>
+                      )}
+                      {(order.orderStatus === 'confirmed' || order.orderStatus === 'preparing') && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAdvanceOrder(order, 'in_delivery')}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          Expédier
+                        </button>
+                      )}
+                      {order.orderStatus === 'in_delivery' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAdvanceOrder(order, 'delivered')}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          Marquer livrée
+                        </button>
+                      )}
+                      {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRefundOrder(order)}
+                          className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Rembourser
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {showClientQr && (
+                    <ClientLocationQrCard
+                      compact
+                      title={`Localisation client · ${order.buyerName}`}
+                      subtitle="Scannez ce QR Code avec votre téléphone pour localiser le client et lancer l’itinéraire."
+                      lat={order.deliveryLat}
+                      lng={order.deliveryLng}
+                      address={order.deliveryAddress}
+                      city={order.deliveryCity}
+                    />
+                  )}
+                </div>
+              );
+            })}
+            {hasMoreOrders && (
+              <div className="p-4 flex justify-center">
+                <button
+                  type="button"
+                  disabled={loadingMoreOrders}
+                  onClick={() => {
+                    void loadMoreOrders();
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {loadingMoreOrders ? 'Chargement...' : 'Charger plus de commandes'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
