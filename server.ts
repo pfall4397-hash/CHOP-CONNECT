@@ -74,6 +74,10 @@ const upload = multer({
 const app = express();
 app.set('trust proxy', true);
 app.use(express.json({ limit: '1mb' }));
+app.use((_req: Request, res: Response, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
+  next();
+});
 
 const CORS_ORIGIN = (process.env.CORS_ORIGIN || '').trim();
 if (CORS_ORIGIN) {

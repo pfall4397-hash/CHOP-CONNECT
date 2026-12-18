@@ -42,6 +42,11 @@ import {
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
+import {
+  getMediaErrorMessage,
+  getSupportedAudioMimeType,
+  requestMediaStream,
+} from '../utils/mediaPermissions';
 
 export function MessagesView() {
   const {
@@ -276,14 +281,17 @@ export function MessagesView() {
     if (callState !== 'idle' && callMode === 'video') {
       if (localVideoRef.current && localStreamRef.current) {
         localVideoRef.current.srcObject = localStreamRef.current;
+        localVideoRef.current.play().catch(() => {});
       }
       if (remoteVideoRef.current && remoteStreamRef.current) {
         remoteVideoRef.current.srcObject = remoteStreamRef.current;
+        remoteVideoRef.current.play().catch(() => {});
       }
     }
     if (callState !== 'idle' && callMode === 'audio') {
       if (remoteAudioRef.current && remoteStreamRef.current) {
         remoteAudioRef.current.srcObject = remoteStreamRef.current;
+        remoteAudioRef.current.play().catch(() => {});
       }
     }
   }, [callState, callMode]);
@@ -353,13 +361,14 @@ export function MessagesView() {
   }, [subscribeSignal, sendSignal, notifyToast]);
 
   const setupPeerConnection = async (targetId: string, mode: 'audio' | 'video') => {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await requestMediaStream({
       audio: true,
-      video: mode === 'video',
+      video: mode === 'video' ? 'user' : false,
     });
     localStreamRef.current = stream;
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = stream;
+      localVideoRef.current.play().catch(() => {});
     }
 
     const pc = new RTCPeerConnection({
@@ -374,9 +383,11 @@ export function MessagesView() {
         remoteStreamRef.current = event.streams[0];
         if (remoteVideoRef.current) {
           remoteVideoRef.current.srcObject = event.streams[0];
+          remoteVideoRef.current.play().catch(() => {});
         }
         if (remoteAudioRef.current) {
           remoteAudioRef.current.srcObject = event.streams[0];
+          remoteAudioRef.current.play().catch(() => {});
         }
       }
     };
@@ -441,9 +452,9 @@ export function MessagesView() {
         notifyToast('Impossible de joindre votre interlocuteur.', 'error');
         return;
       }
-    } catch {
+    } catch (err) {
       cleanupCall();
-      notifyToast('Impossible d’accéder au micro ou à la caméra.', 'error');
+      notifyToast(getMediaErrorMessage(err, mode === 'video' ? 'both' : 'microphone'), 'error');
       return;
     }
     postMessage({
@@ -466,9 +477,10 @@ export function MessagesView() {
       });
       setCallState('connected');
       setIncomingOffer(null);
-    } catch {
+    } catch (err) {
+      const mode = incomingOffer.mode;
       cleanupCall();
-      notifyToast('Impossible de décrocher l’appel.', 'error');
+      notifyToast(getMediaErrorMessage(err, mode === 'video' ? 'both' : 'microphone'), 'error');
     }
   };
 
@@ -582,12 +594,9 @@ export function MessagesView() {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await requestMediaStream({ audio: true });
       voiceChunksRef.current = [];
-      const supportedMime =
-        ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'].find((m) =>
-          MediaRecorder.isTypeSupported(m),
-        ) || '';
+      const supportedMime = getSupportedAudioMimeType();
       const recorder = supportedMime
         ? new MediaRecorder(stream, { mimeType: supportedMime })
         : new MediaRecorder(stream);
@@ -621,10 +630,10 @@ export function MessagesView() {
       };
       recorder.start();
       setRecordingVoice(true);
-    } catch {
+    } catch (err) {
       if (voiceTimerRef.current) clearInterval(voiceTimerRef.current);
       setRecordingVoice(false);
-      notifyToast('Microphone inaccessible', 'error');
+      notifyToast(getMediaErrorMessage(err, 'microphone'), 'error');
     }
   };
 

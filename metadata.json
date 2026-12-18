@@ -1,6 +1,6 @@
 {
   "name": "SHOP CONNECT",
   "description": "Plateforme professionnelle de commerce électronique multi-commerçants avec fil vidéo, messagerie en temps réel et paiements locaux (Wave, Orange Money, Free Money, Carte, Livraison).",
-  "requestFramePermissions": ["camera", "microphone"],
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

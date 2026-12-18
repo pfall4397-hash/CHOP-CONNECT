@@ -31,6 +31,7 @@ import {
   sanitizeId,
 } from '../utils/format';
 import { getClientFreeCloudProviderLabel } from '../utils/freeStorage';
+import { getMediaErrorMessage, getSupportedVideoMimeType, requestMediaStream } from '../utils/mediaPermissions';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
 
 export function PublishView() {
@@ -133,26 +134,37 @@ export function PublishView() {
     };
   }, []);
 
-  const openCamera = async (withAudio = false) => {
+  useEffect(() => {
+    if (cameraOpen && videoPreviewRef.current && streamRef.current) {
+      videoPreviewRef.current.srcObject = streamRef.current;
+      videoPreviewRef.current.play().catch(() => {});
+    }
+  }, [cameraOpen]);
+
+  const openCamera = async (withAudio = false): Promise<MediaStream | null> => {
     if (!navigator.mediaDevices?.getUserMedia) {
       notifyToast('La caméra n’est pas disponible dans ce navigateur.', 'error');
-      return;
+      return null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
+      const stream = await requestMediaStream({
+        video: 'environment',
         audio: withAudio,
       });
       streamRef.current = stream;
       setCameraOpen(true);
-      setTimeout(() => {
-        if (videoPreviewRef.current) {
-          videoPreviewRef.current.srcObject = stream;
-          videoPreviewRef.current.play().catch(() => {});
-        }
-      }, 60);
-    } catch {
-      notifyToast('Accès à la caméra refusé ou indisponible sur cet appareil.', 'error');
+      if (videoPreviewRef.current) {
+        videoPreviewRef.current.srcObject = stream;
+        videoPreviewRef.current.play().catch(() => {});
+      }
+      return stream;
+    } catch (err) {
+      notifyToast(getMediaErrorMessage(err, withAudio ? 'both' : 'camera'), 'error');
+      return null;
     }
   };
 
@@ -209,16 +221,20 @@ export function PublishView() {
       notifyToast('L’enregistrement vidéo n’est pas pris en charge sur ce navigateur.', 'error');
       return;
     }
-    if (!streamRef.current) {
-      await openCamera(true);
+    const hasVideoAndAudio =
+      Boolean(streamRef.current?.getVideoTracks().length) &&
+      Boolean(streamRef.current?.getAudioTracks().length);
+    if (!hasVideoAndAudio) {
+      const streamWithAudio = await openCamera(true);
+      if (!streamWithAudio) {
+        // Fallback to video-only if microphone permission was blocked but camera is available
+        await openCamera(false);
+      }
     }
     const stream = streamRef.current;
     if (!stream) return;
     chunksRef.current = [];
-    const supportedMime =
-      ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'].find((m) =>
-        MediaRecorder.isTypeSupported(m),
-      ) || '';
+    const supportedMime = getSupportedVideoMimeType();
     const recorder = supportedMime
       ? new MediaRecorder(stream, { mimeType: supportedMime })
       : new MediaRecorder(stream);
@@ -723,7 +739,7 @@ export function PublishView() {
 
         {cameraOpen && (
           <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black space-y-2 p-2">
-            <video ref={videoPreviewRef} muted playsInline className="w-full max-h-72 object-cover rounded-xl" />
+            <video ref={videoPreviewRef} autoPlay muted playsInline className="w-full max-h-72 object-cover rounded-xl" />
             <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 py-1">
               <button
                 type="button"

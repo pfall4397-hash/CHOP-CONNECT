@@ -19,6 +19,8 @@ import {
   MailCheck,
   Trash2,
   Camera,
+  Mic,
+  Phone,
   QrCode,
   MapPin,
 } from 'lucide-react';
@@ -42,6 +44,12 @@ import { MerchantDashboard } from './MerchantDashboard';
 import { AdminDashboard } from './AdminDashboard';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
 import type { GeoCoords } from './ClientLocationQrCard';
+import {
+  isAppleDevice,
+  probeMediaPermission,
+  querySinglePermission,
+  type PermissionStatusState,
+} from '../utils/mediaPermissions';
 
 export function ProfileView() {
   const {
@@ -89,6 +97,32 @@ export function ProfileView() {
   const [openOrderQrIds, setOpenOrderQrIds] = useState<Record<string, boolean>>({});
   const [updatingOrderGeoId, setUpdatingOrderGeoId] = useState<string | null>(null);
   const [courierBusyOrderId, setCourierBusyOrderId] = useState<string | null>(null);
+  const [permStates, setPermStates] = useState<{
+    camera: PermissionStatusState;
+    microphone: PermissionStatusState;
+    geolocation: PermissionStatusState;
+  }>({
+    camera: 'unknown',
+    microphone: 'unknown',
+    geolocation: 'unknown',
+  });
+  const [permBusy, setPermBusy] = useState<'all' | 'camera' | 'microphone' | 'geolocation' | null>(null);
+
+  useEffect(() => {
+    if (subTab !== 'settings') return;
+    let active = true;
+    Promise.all([
+      querySinglePermission('camera'),
+      querySinglePermission('microphone'),
+      querySinglePermission('geolocation'),
+    ]).then(([camera, microphone, geolocation]) => {
+      if (!active) return;
+      setPermStates({ camera, microphone, geolocation });
+    });
+    return () => {
+      active = false;
+    };
+  }, [subTab]);
 
   useEffect(() => {
     if (!firebaseUser?.uid) {
@@ -1145,6 +1179,207 @@ export function ProfileView() {
                 );
               })}
             </div>
+          </section>
+
+          {/* Autorisations appareil (Caméra, Micro, Appels, GPS) */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-emerald-600" />
+                  <h3 className="text-base font-bold">Autorisations appareil (Caméra, Micro, Appels &amp; GPS)</h3>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Activez les accès requis pour les photos/vidéos produits, les notes vocales, les appels en direct et le QR Code GPS.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={permBusy !== null}
+                onClick={async () => {
+                  setPermBusy('all');
+                  try {
+                    await probeMediaPermission('both');
+                    setPermStates((prev) => ({ ...prev, camera: 'granted', microphone: 'granted' }));
+                    notifyToast('Caméra, microphone et appels autorisés !', 'success');
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'Autorisation refusée';
+                    notifyToast(msg, 'error');
+                    const [cam, mic] = await Promise.all([
+                      querySinglePermission('camera'),
+                      querySinglePermission('microphone'),
+                    ]);
+                    setPermStates((prev) => ({
+                      ...prev,
+                      camera: cam === 'unknown' ? 'denied' : cam,
+                      microphone: mic === 'unknown' ? 'denied' : mic,
+                    }));
+                  } finally {
+                    setPermBusy(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+              >
+                {permBusy === 'all' ? 'Demande en cours...' : 'Tout autoriser (Caméra & Micro)'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {(
+                [
+                  {
+                    id: 'camera' as const,
+                    label: 'Caméra',
+                    desc: 'Photos & vidéos produits, appels vidéo',
+                    icon: Camera,
+                    state: permStates.camera,
+                    onRequest: async () => {
+                      setPermBusy('camera');
+                      try {
+                        await probeMediaPermission('camera');
+                        setPermStates((prev) => ({ ...prev, camera: 'granted' }));
+                        notifyToast('Caméra autorisée !', 'success');
+                      } catch (err) {
+                        setPermStates((prev) => ({ ...prev, camera: 'denied' }));
+                        notifyToast(err instanceof Error ? err.message : 'Caméra refusée', 'error');
+                      } finally {
+                        setPermBusy(null);
+                      }
+                    },
+                  },
+                  {
+                    id: 'microphone' as const,
+                    label: 'Microphone',
+                    desc: 'Notes vocales & appels audio/vidéo',
+                    icon: Mic,
+                    state: permStates.microphone,
+                    onRequest: async () => {
+                      setPermBusy('microphone');
+                      try {
+                        await probeMediaPermission('microphone');
+                        setPermStates((prev) => ({ ...prev, microphone: 'granted' }));
+                        notifyToast('Microphone autorisé !', 'success');
+                      } catch (err) {
+                        setPermStates((prev) => ({ ...prev, microphone: 'denied' }));
+                        notifyToast(err instanceof Error ? err.message : 'Microphone refusé', 'error');
+                      } finally {
+                        setPermBusy(null);
+                      }
+                    },
+                  },
+                  {
+                    id: 'all' as const,
+                    label: 'Appels audio/vidéo',
+                    desc: 'Appels directs WebRTC (Apple, Android, PC)',
+                    icon: Phone,
+                    state:
+                      permStates.camera === 'granted' && permStates.microphone === 'granted'
+                        ? ('granted' as PermissionStatusState)
+                        : permStates.camera === 'denied' || permStates.microphone === 'denied'
+                          ? ('denied' as PermissionStatusState)
+                          : ('prompt' as PermissionStatusState),
+                    onRequest: async () => {
+                      setPermBusy('all');
+                      try {
+                        await probeMediaPermission('both');
+                        setPermStates((prev) => ({ ...prev, camera: 'granted', microphone: 'granted' }));
+                        notifyToast('Appels audio & vidéo autorisés !', 'success');
+                      } catch (err) {
+                        notifyToast(err instanceof Error ? err.message : 'Accès appels refusé', 'error');
+                        const [cam, mic] = await Promise.all([
+                          querySinglePermission('camera'),
+                          querySinglePermission('microphone'),
+                        ]);
+                        setPermStates((prev) => ({
+                          ...prev,
+                          camera: cam === 'unknown' ? 'denied' : cam,
+                          microphone: mic === 'unknown' ? 'denied' : mic,
+                        }));
+                      } finally {
+                        setPermBusy(null);
+                      }
+                    },
+                  },
+                  {
+                    id: 'geolocation' as const,
+                    label: 'Localisation GPS',
+                    desc: 'QR Code client & point de livraison',
+                    icon: MapPin,
+                    state: permStates.geolocation,
+                    onRequest: async () => {
+                      setPermBusy('geolocation');
+                      try {
+                        const coords = await requestBrowserLocation();
+                        setClientGeo(coords);
+                        try {
+                          localStorage.setItem(`shopconnect_client_geo_${firebaseUser.uid}`, JSON.stringify(coords));
+                        } catch {
+                          // ignore storage errors
+                        }
+                        setPermStates((prev) => ({ ...prev, geolocation: 'granted' }));
+                        notifyToast('Localisation GPS autorisée !', 'success');
+                      } catch (err) {
+                        setPermStates((prev) => ({ ...prev, geolocation: 'denied' }));
+                        notifyToast(err instanceof Error ? err.message : 'GPS refusé', 'error');
+                      } finally {
+                        setPermBusy(null);
+                      }
+                    },
+                  },
+                ]
+              ).map((item) => {
+                const Icon = item.icon;
+                const statusText =
+                  item.state === 'granted'
+                    ? 'Autorisée'
+                    : item.state === 'denied'
+                      ? 'Bloquée'
+                      : item.state === 'unsupported'
+                        ? 'Indisponible'
+                        : 'À autoriser';
+                const statusTone =
+                  item.state === 'granted'
+                    ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60'
+                    : item.state === 'denied'
+                      ? 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50'
+                      : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800';
+                return (
+                  <div
+                    key={item.label}
+                    className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                          <Icon className="w-3.5 h-3.5 text-emerald-600" />
+                          {item.label}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${statusTone}`}>
+                          {statusText}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{item.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={permBusy !== null || item.state === 'unsupported'}
+                      onClick={() => void item.onRequest()}
+                      className="w-full py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {permBusy === item.id ? 'Activation...' : item.state === 'granted' ? 'Vérifier à nouveau' : 'Autoriser'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {isAppleDevice() && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5">
+                <strong>Apple / iOS &amp; macOS Safari :</strong> si une autorisation reste bloquée, touchez{' '}
+                <strong>« AA »</strong> dans la barre d’adresse → <strong>Réglages du site web</strong> (ou ouvrez{' '}
+                <em>Réglages → Safari → Caméra / Microphone / Position</em>) et choisissez <strong>Autoriser</strong>.
+              </p>
+            )}
           </section>
 
           {/* Confidentialité & Sécurité */}
