@@ -43,7 +43,7 @@ function formatAuthError(err: unknown): string {
   if (raw.includes('auth/too-many-requests')) {
     return 'Trop de tentatives. Veuillez patienter quelques instants avant de réessayer.';
   }
-  if (raw.includes('auth/network-request-failed')) {
+  if (raw.includes('auth/network-request-failed') || /failed to fetch|load failed|networkerror/i.test(raw)) {
     return 'Connexion réseau impossible. Vérifiez votre accès internet et réessayez.';
   }
   if (raw.includes('auth/unauthorized-domain')) {

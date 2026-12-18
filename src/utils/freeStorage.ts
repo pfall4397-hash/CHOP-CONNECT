@@ -76,7 +76,8 @@ export async function uploadToFreeCloudStorage(
   let lastCloudError = '';
 
   // 1. Supabase Storage Free Tier (1 Go gratuit — photos, vidéos, audio)
-  if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+  const hasValidSupabaseUrl = /^https?:\/\/[^/\s]+/i.test(SUPABASE_URL);
+  if (hasValidSupabaseUrl && SUPABASE_ANON_KEY) {
     const ownerFolder = (userId || 'public').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
     const objectName = `${Date.now()}_${safeName}`;
     const objectPath = `${ownerFolder}/${objectName}`;
@@ -86,16 +87,23 @@ export async function uploadToFreeCloudStorage(
 
     for (const bucketName of candidateBuckets) {
       const uploadUrl = `${SUPABASE_URL}/storage/v1/object/${encodeURIComponent(bucketName)}/${objectPath}`;
-      const resp = await fetch(uploadUrl, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-          'Content-Type': file.type || 'application/octet-stream',
-          'x-upsert': 'true',
-        },
-        body: file,
-      });
+      let resp: Response;
+      try {
+        resp = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+            'Content-Type': file.type || 'application/octet-stream',
+            'x-upsert': 'true',
+          },
+          body: file,
+        });
+      } catch {
+        lastCloudError =
+          'Impossible de joindre Supabase Storage (vérifiez l’URL VITE_SUPABASE_URL ou votre connexion Internet).';
+        break;
+      }
       if (resp.ok) {
         const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/${encodeURIComponent(bucketName)}/${objectPath}`;
         return {
@@ -132,10 +140,17 @@ export async function uploadToFreeCloudStorage(
     }
     const formData = new FormData();
     formData.append('image', file);
-    const resp = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(IMGBB_API_KEY)}`, {
-      method: 'POST',
-      body: formData,
-    });
+    let resp: Response;
+    try {
+      resp = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(IMGBB_API_KEY)}`, {
+        method: 'POST',
+        body: formData,
+      });
+    } catch {
+      const networkHint =
+        'Impossible de joindre le service ImgBB pour téléverser la photo. Vérifiez votre connexion Internet ou désactivez un éventuel bloqueur de requêtes.';
+      throw new Error(lastCloudError ? `${lastCloudError} ${networkHint}` : networkHint);
+    }
     const data = (await resp.json().catch(() => ({}))) as {
       success?: boolean;
       data?: { display_url?: string; url?: string };

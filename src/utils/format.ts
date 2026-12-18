@@ -38,6 +38,82 @@ export function formatRelativeDate(value: unknown): string {
   return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 }
 
+export interface YoutubePublishedMeta {
+  relativeLabel: string;
+  timeLabel: string;
+  fullTitle: string;
+  iso: string;
+}
+
+export function formatYoutubePublishedAt(
+  value: unknown,
+  fallbackId?: string,
+  nowMs = Date.now(),
+): YoutubePublishedMeta | null {
+  let date: Date | null = null;
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'toDate' in value &&
+    typeof (value as { toDate: () => Date }).toDate === 'function'
+  ) {
+    date = (value as { toDate: () => Date }).toDate();
+  } else if (
+    typeof value === 'object' &&
+    value !== null &&
+    'seconds' in value &&
+    typeof (value as { seconds: unknown }).seconds === 'number'
+  ) {
+    date = new Date((value as { seconds: number }).seconds * 1000);
+  } else if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === 'string' || typeof value === 'number') {
+    date = new Date(value);
+  }
+
+  if ((!date || Number.isNaN(date.getTime())) && fallbackId) {
+    const match = /^prod_(\d{10,14})(?:_|$)/.exec(fallbackId);
+    if (match) {
+      date = new Date(Number(match[1]));
+    }
+  }
+
+  if (!date || Number.isNaN(date.getTime())) return null;
+
+  const diffSec = Math.max(0, Math.floor((nowMs - date.getTime()) / 1000));
+  let relativeLabel: string;
+  if (diffSec < 60) {
+    relativeLabel = 'il y a quelques secondes';
+  } else if (diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    relativeLabel = `il y a ${mins} minute${mins > 1 ? 's' : ''}`;
+  } else if (diffSec < 86400) {
+    const hours = Math.floor(diffSec / 3600);
+    relativeLabel = `il y a ${hours} heure${hours > 1 ? 's' : ''}`;
+  } else if (diffSec < 7 * 86400) {
+    const days = Math.floor(diffSec / 86400);
+    relativeLabel = `il y a ${days} jour${days > 1 ? 's' : ''}`;
+  } else if (diffSec < 30 * 86400) {
+    const weeks = Math.floor(diffSec / (7 * 86400));
+    relativeLabel = `il y a ${weeks} semaine${weeks > 1 ? 's' : ''}`;
+  } else if (diffSec < 365 * 86400) {
+    const months = Math.max(1, Math.floor(diffSec / (30 * 86400)));
+    relativeLabel = `il y a ${months} mois`;
+  } else {
+    const years = Math.floor(diffSec / (365 * 86400));
+    relativeLabel = `il y a ${years} an${years > 1 ? 's' : ''}`;
+  }
+
+  const timeLabel = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const dateLabel = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  return {
+    relativeLabel,
+    timeLabel,
+    fullTitle: `Publié le ${dateLabel} à ${timeLabel}`,
+    iso: date.toISOString(),
+  };
+}
+
 export function isSafeMediaUrl(url?: string): boolean {
   if (!url) return false;
   if (url.startsWith('/uploads/') || url.startsWith('/src/assets/') || url.startsWith('/assets/') || url.startsWith('data:image/')) return true;
@@ -133,8 +209,8 @@ export function getFriendlyErrorMessage(err: unknown, fallback = 'Une erreur est
   if (/invalid api.*key/i.test(raw)) {
     return 'Clé API ImgBB invalide (VITE_IMGBB_API_KEY) : vérifiez votre clé API v1 sur api.imgbb.com ou configurez Supabase Storage.';
   }
-  if (raw.includes('the client is offline') || raw.includes('Failed to fetch') || raw.includes('NetworkError')) {
-    return 'Connexion réseau interrompue. Vérifiez votre connexion Internet.';
+  if (/the client is offline|failed to fetch|load failed|networkerror|network request failed/i.test(raw)) {
+    return 'Connexion réseau interrompue ou serveur inaccessible. Vérifiez votre connexion Internet et réessayez.';
   }
   return wasStructuredFirestoreError ? fallback : raw;
 }

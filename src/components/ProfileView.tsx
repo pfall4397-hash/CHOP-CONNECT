@@ -393,7 +393,7 @@ export function ProfileView() {
                   try {
                     await reloadUserVerification();
                   } catch (err) {
-                    notifyToast(err instanceof Error ? err.message : 'Vérification impossible', 'error');
+                    notifyToast(getFriendlyErrorMessage(err, 'Vérification impossible'), 'error');
                   } finally {
                     setSecurityBusy(false);
                   }
@@ -410,7 +410,7 @@ export function ProfileView() {
                   try {
                     await resendEmailVerification();
                   } catch (err) {
-                    notifyToast(err instanceof Error ? err.message : 'Erreur d’envoi', 'error');
+                    notifyToast(getFriendlyErrorMessage(err, 'Erreur d’envoi'), 'error');
                   } finally {
                     setSecurityBusy(false);
                   }
@@ -1414,7 +1414,7 @@ export function ProfileView() {
                             try {
                               await reloadUserVerification();
                             } catch (err) {
-                              notifyToast(err instanceof Error ? err.message : 'Vérification impossible', 'error');
+                              notifyToast(getFriendlyErrorMessage(err, 'Vérification impossible'), 'error');
                             } finally {
                               setSecurityBusy(false);
                             }
@@ -1431,7 +1431,7 @@ export function ProfileView() {
                             try {
                               await resendEmailVerification();
                             } catch (err) {
-                              notifyToast(err instanceof Error ? err.message : 'Erreur d’envoi', 'error');
+                              notifyToast(getFriendlyErrorMessage(err, 'Erreur d’envoi'), 'error');
                             } finally {
                               setSecurityBusy(false);
                             }
@@ -1457,7 +1457,7 @@ export function ProfileView() {
                       try {
                         await resetPassword(firebaseUser.email);
                       } catch (err) {
-                        notifyToast(err instanceof Error ? err.message : 'Erreur lors de la demande', 'error');
+                        notifyToast(getFriendlyErrorMessage(err, 'Erreur lors de la demande'), 'error');
                       } finally {
                         setSecurityBusy(false);
                       }

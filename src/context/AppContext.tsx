@@ -1338,13 +1338,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (tryBackend) {
         const primaryEndpoint = getApiUrl('/api/media/upload');
-        const endpoints =
+        const baseEndpoints =
           primaryEndpoint !== '/api/media/upload' && !isGithubPages
             ? [primaryEndpoint, '/api/media/upload']
             : [primaryEndpoint];
+        const endpoints = !isGithubPages ? [...baseEndpoints, '/api/media/upload'] : baseEndpoints;
         const token = await auth.currentUser?.getIdToken().catch(() => null);
+        let sawNetworkFailure = false;
 
-        for (const endpoint of endpoints) {
+        for (let idx = 0; idx < endpoints.length; idx += 1) {
+          const endpoint = endpoints[idx];
           try {
             const formData = new FormData();
             formData.append('file', file);
@@ -1357,8 +1360,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (
               resp.status === 404 ||
               resp.status === 405 ||
+              resp.status >= 502 ||
               (resp.ok && !contentType.includes('application/json'))
             ) {
+              if (resp.status >= 502) sawNetworkFailure = true;
               continue;
             }
             const rawText = await resp.text();
@@ -1395,9 +1400,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return { url: data.url, mediaType: data.mediaType };
           } catch (err) {
             if (err instanceof TypeError) {
+              sawNetworkFailure = true;
+              if (idx < endpoints.length - 1) {
+                await new Promise((r) => setTimeout(r, 450));
+              }
               continue;
             }
             throw err;
+          }
+        }
+
+        if (sawNetworkFailure && !isGithubPages) {
+          try {
+            const cloudResult = await uploadToFreeCloudStorage(file, firebaseUser?.uid);
+            saveCloudFileRecord(firebaseUser?.uid, {
+              name: cloudResult.name,
+              url: cloudResult.url,
+              mediaType: cloudResult.mediaType,
+              size: cloudResult.size,
+              createdAt: new Date().toISOString(),
+              provider: cloudResult.provider,
+            });
+            return { url: cloudResult.url, mediaType: cloudResult.mediaType };
+          } catch {
+            throw new Error(
+              'Serveur média momentanément inaccessible. Vérifiez votre connexion Internet et réessayez.',
+            );
           }
         }
       }

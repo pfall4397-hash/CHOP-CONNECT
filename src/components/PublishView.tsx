@@ -14,6 +14,7 @@ import {
   ChevronUp,
   FolderOpen,
   Upload,
+  Link2,
 } from 'lucide-react';
 import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -27,6 +28,7 @@ import {
   formatFileSize,
   formatXOF,
   getFriendlyErrorMessage,
+  hasApiBackend,
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
@@ -95,6 +97,7 @@ export function PublishView() {
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [videoUrl, setVideoUrl] = useState('');
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaLinkDraft, setMediaLinkDraft] = useState('');
   const [submittingProduct, setSubmittingProduct] = useState(false);
   const [catalogExpanded, setCatalogExpanded] = useState(false);
   const [storageExpanded, setStorageExpanded] = useState(false);
@@ -210,7 +213,7 @@ export function PublishView() {
       stopCamera();
       notifyToast(`Photo ajoutée (${Math.min(3, imageUrls.length + 1)}/3)`, 'success');
     } catch (err) {
-      notifyToast(err instanceof Error ? err.message : 'Erreur capture photo', 'error');
+      notifyToast(getFriendlyErrorMessage(err, 'Erreur capture photo'), 'error');
     } finally {
       setUploadingMedia(false);
     }
@@ -327,11 +330,51 @@ export function PublishView() {
         }
       }
     } catch (err) {
-      notifyToast(err instanceof Error ? err.message : 'Erreur import média', 'error');
+      notifyToast(getFriendlyErrorMessage(err, 'Erreur import média'), 'error');
     } finally {
       setUploadingMedia(false);
       e.target.value = '';
     }
+  };
+
+  const handleAddDirectMediaLink = () => {
+    const trimmed = mediaLinkDraft.trim();
+    if (!trimmed) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      notifyToast('Veuillez coller une URL valide commençant par https://', 'error');
+      return;
+    }
+    if (parsed.protocol !== 'https:') {
+      notifyToast('Le lien média doit commencer par https://', 'error');
+      return;
+    }
+    if (trimmed.length > 300) {
+      notifyToast('Le lien ne doit pas dépasser 300 caractères.', 'error');
+      return;
+    }
+    const lowerPath = parsed.pathname.toLowerCase();
+    const isVideoLink = /\.(mp4|webm|mov|m4v|ogv|3gp)$/.test(lowerPath);
+    if (isVideoLink) {
+      setMediaType('video');
+      setVideoUrl(trimmed);
+      if (imageUrls.length === 0) {
+        setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
+      }
+      setMediaLinkDraft('');
+      notifyToast('Lien vidéo ajouté à la publication', 'success');
+      return;
+    }
+    if (imageUrls.length >= 3) {
+      notifyToast('Maximum 3 photos par publication.', 'info');
+      return;
+    }
+    if (!videoUrl) setMediaType('image');
+    appendProductImages([trimmed]);
+    setMediaLinkDraft('');
+    notifyToast(`Photo ajoutée (${Math.min(3, imageUrls.length + 1)}/3)`, 'success');
   };
 
   const handleCreateShop = async (e: React.FormEvent) => {
@@ -735,6 +778,32 @@ export function PublishView() {
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             Formats acceptés : photos JPG/PNG/WebP et vidéos MP4, WebM ou MOV jusqu’à 15 Mo.
           </p>
+          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+            <div className="relative flex-1">
+              <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="url"
+                value={mediaLinkDraft}
+                onChange={(e) => setMediaLinkDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddDirectMediaLink();
+                  }
+                }}
+                placeholder="Ou coller un lien HTTPS direct (photo ou vidéo)..."
+                className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleAddDirectMediaLink}
+              disabled={!mediaLinkDraft.trim()}
+              className="min-h-[36px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0"
+            >
+              Ajouter le lien
+            </button>
+          </div>
         </div>
 
         {cameraOpen && (
@@ -1041,7 +1110,7 @@ export function PublishView() {
                   Stockage gratuit ({storedFiles.length})
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {getClientFreeCloudProviderLabel() || 'Serveur local gratuit'} ·{' '}
+                  {getClientFreeCloudProviderLabel() || (hasApiBackend() ? 'Serveur local gratuit' : 'Lien HTTPS direct uniquement')} ·{' '}
                   {formatFileSize(storedFiles.reduce((s, f) => s + f.size, 0))} ·{' '}
                   {storageExpanded ? 'Réduire' : 'Gérer mes médias'}
                 </p>
@@ -1070,7 +1139,7 @@ export function PublishView() {
                       await uploadMediaFile(file);
                       notifyToast('Fichier enregistré dans le stockage', 'success');
                     } catch (err) {
-                      notifyToast(err instanceof Error ? err.message : 'Erreur import fichier', 'error');
+                      notifyToast(getFriendlyErrorMessage(err, 'Erreur import fichier'), 'error');
                     } finally {
                       setUploadingMedia(false);
                       e.target.value = '';
@@ -1144,7 +1213,7 @@ export function PublishView() {
                           type="button"
                           onClick={() => {
                             deleteStoredFile(file.name).catch((err) => {
-                              notifyToast(err instanceof Error ? err.message : 'Erreur suppression', 'error');
+                              notifyToast(getFriendlyErrorMessage(err, 'Erreur suppression'), 'error');
                             });
                           }}
                           aria-label="Supprimer le fichier"

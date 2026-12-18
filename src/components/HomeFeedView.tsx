@@ -14,6 +14,7 @@ import {
   Trash2,
   ArrowRight,
   Store,
+  Clock,
 } from 'lucide-react';
 import {
   collection,
@@ -41,6 +42,7 @@ import {
   clampStr,
   DEFAULT_SHOP_PLACEHOLDER,
   formatRelativeDate,
+  formatYoutubePublishedAt,
   formatXOF,
   getFriendlyErrorMessage,
   resolveShopAvatarUrl,
@@ -385,6 +387,12 @@ export function HomeFeedView() {
   const [filterMode, setFilterMode] = useState<'all' | 'videos' | string>('all');
   const [openCommentsId, setOpenCommentsId] = useState<string | null>(null);
   const [localCommentsMap, setLocalCommentsMap] = useState<Record<string, ProductComment[]>>(loadLocalCommentsMap);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const handleAddLocalComment = (productId: string, comment: ProductComment) => {
     setLocalCommentsMap((prev) => {
@@ -618,6 +626,11 @@ export function HomeFeedView() {
               userProfile?.photoUrl || firebaseUser?.photoURL,
               product.imageUrl,
             );
+            const publishedMeta = formatYoutubePublishedAt(
+              product.createdAt || product.updatedAt,
+              product.id,
+              nowMs,
+            );
 
             return (
               <article
@@ -722,6 +735,14 @@ export function HomeFeedView() {
                     <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2">
                       {product.description}
                     </p>
+                    {publishedMeta && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                        <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                        <time dateTime={publishedMeta.iso} title={publishedMeta.fullTitle} className="truncate tabular-nums">
+                          Publié {publishedMeta.relativeLabel} · {publishedMeta.timeLabel}
+                        </time>
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
