@@ -76,7 +76,7 @@ export async function uploadToFreeCloudStorage(
   let lastCloudError = '';
 
   // 1. Supabase Storage Free Tier (1 Go gratuit — photos, vidéos, audio)
-  const hasValidSupabaseUrl = /^https?:\/\/[^\/\s]+/i.test(SUPABASE_URL);
+  const hasValidSupabaseUrl = /^https?:\/\/[^/\s]+/i.test(SUPABASE_URL);
   if (hasValidSupabaseUrl && SUPABASE_ANON_KEY) {
     const ownerFolder = (userId || 'public').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
     const objectName = `${Date.now()}_${safeName}`;
@@ -87,14 +87,16 @@ export async function uploadToFreeCloudStorage(
 
     for (const bucketName of candidateBuckets) {
       const uploadUrl = `${SUPABASE_URL}/storage/v1/object/${encodeURIComponent(bucketName)}/${objectPath}`;
+      const baseContentType = (file.type || '').split(';')[0].trim().toLowerCase() || 'application/octet-stream';
       let resp: Response;
       try {
         resp = await fetch(uploadUrl, {
           method: 'POST',
           headers: {
             apikey: SUPABASE_ANON_KEY,
-            'Content-Type': file.type || 'application/octet-stream',
-            'x-upsert': 'false',
+            Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+            'Content-Type': baseContentType,
+            'x-upsert': 'true',
           },
           body: file,
         });

@@ -13,6 +13,7 @@ import {
   MessageCircle,
   ArrowLeft,
   Package,
+  Trash2,
 } from 'lucide-react';
 import {
   collection,
@@ -52,6 +53,7 @@ export function MessagesView() {
   const {
     firebaseUser,
     userProfile,
+    isAdmin,
     conversations,
     activeConversationId,
     setActiveConversationId,
@@ -80,6 +82,9 @@ export function MessagesView() {
   const [showProductPicker, setShowProductPicker] = useState(false);
   const [sending, setSending] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
+  const prevLatestCountRef = useRef(0);
 
   // WebRTC Audio / Video Call State
   const [callState, setCallState] = useState<'idle' | 'calling' | 'incoming' | 'connected'>('idle');
@@ -136,7 +141,9 @@ export function MessagesView() {
   useEffect(() => {
     setOlderMessages([]);
     setHasMoreMessages(false);
+    setConfirmDeleteId(null);
     oldestDocRef.current = null;
+    prevLatestCountRef.current = 0;
     if (!activeConvId || !firebaseUser || !firebaseUser.emailVerified) {
       setLatestMessages([]);
       return;
@@ -166,7 +173,10 @@ export function MessagesView() {
         setLatestMessages(chronological);
         oldestDocRef.current = snap.docs[snap.docs.length - 1] ?? null;
         setHasMoreMessages(snap.docs.length === PAGE_SIZE);
-        setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+        if (chronological.length >= prevLatestCountRef.current) {
+          setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+        }
+        prevLatestCountRef.current = chronological.length;
       },
       (err) => {
         if (!active) return;
@@ -176,11 +186,15 @@ export function MessagesView() {
             fallbackQ,
             (snap) => {
               if (!active) return;
-              setLatestMessages(
-                snap.docs.map((d) => ({ ...(d.data() as ChatMessage), id: d.id })).reverse(),
-              );
+              const chronological = snap.docs
+                .map((d) => ({ ...(d.data() as ChatMessage), id: d.id }))
+                .reverse();
+              setLatestMessages(chronological);
               setHasMoreMessages(false);
-              setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+              if (chronological.length >= prevLatestCountRef.current) {
+                setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+              }
+              prevLatestCountRef.current = chronological.length;
             },
             (fbErr) => {
               notifyToast(getFriendlyErrorMessage(fbErr, 'Impossible de charger les messages.'), 'error');
@@ -698,6 +712,59 @@ export function MessagesView() {
     }
   };
 
+  const getMessagePreview = (m: ChatMessage): string =>
+    clampStr(
+      m.type === 'voice'
+        ? 'Message vocal'
+        : m.type === 'image'
+          ? 'Photo envoyée'
+          : m.type === 'video'
+            ? 'Vidéo envoyée'
+            : m.type === 'product_link'
+              ? `Produit : ${m.productTitle || ''}`
+              : m.text || 'Message',
+      300,
+    );
+
+  const handleDeleteMessage = async (msg: ChatMessage) => {
+    if (!firebaseUser || !activeConv) return;
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de supprimer un message.', 'info');
+      setConfirmDeleteId(null);
+      return;
+    }
+    const canDelete = msg.senderId === firebaseUser.uid || isAdmin;
+    if (!canDelete) return;
+
+    setDeletingMessageId(msg.id);
+    try {
+      const remaining = messages.filter((m) => m.id !== msg.id);
+      const isLatest = messages[messages.length - 1]?.id === msg.id;
+
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'conversations', activeConv.id, 'messages', msg.id));
+
+      if (isLatest) {
+        const prevMsg = remaining[remaining.length - 1];
+        batch.update(doc(db, 'conversations', activeConv.id), {
+          lastMessage: prevMsg ? getMessagePreview(prevMsg) : 'Message supprimé',
+          lastSenderId: prevMsg ? prevMsg.senderId : '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      setOlderMessages((prev) => prev.filter((m) => m.id !== msg.id));
+      setConfirmDeleteId(null);
+      notifyToast('Message supprimé', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de supprimer le message.'), 'error');
+      logFirestoreError(err, OperationType.DELETE, `conversations/${activeConv.id}/messages/${msg.id}`);
+    } finally {
+      setDeletingMessageId(null);
+    }
+  };
+
   if (!firebaseUser) {
     return (
       <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
@@ -924,6 +991,9 @@ export function MessagesView() {
               )}
               {messages.map((msg) => {
                 const mine = msg.senderId === firebaseUser.uid;
+                const canDelete = mine || isAdmin;
+                const isConfirmingDelete = confirmDeleteId === msg.id;
+                const isDeletingThis = deletingMessageId === msg.id;
                 return (
                   <div key={msg.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                     <div
@@ -1000,9 +1070,51 @@ export function MessagesView() {
                         </div>
                       )}
                       {msg.text && <p className="leading-relaxed break-words">{msg.text}</p>}
-                      <p className={`text-[10px] ${mine ? 'text-white/75' : 'text-slate-400'}`}>
-                        {formatRelativeDate(msg.createdAt)}
-                      </p>
+                      <div className="flex items-center justify-between gap-3 pt-0.5">
+                        <p className={`text-[10px] ${mine ? 'text-white/75' : 'text-slate-400'}`}>
+                          {formatRelativeDate(msg.createdAt)}
+                        </p>
+                        {canDelete && (
+                          isConfirmingDelete ? (
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold">
+                              <button
+                                type="button"
+                                disabled={isDeletingThis}
+                                onClick={() => void handleDeleteMessage(msg)}
+                                className="px-2 py-0.5 rounded-md transition-colors disabled:opacity-60 bg-rose-600 hover:bg-rose-700 text-white"
+                              >
+                                {isDeletingThis ? '...' : 'Supprimer'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeletingThis}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className={`px-1.5 py-0.5 rounded-md transition-colors disabled:opacity-60 ${
+                                  mine
+                                    ? 'bg-white/15 hover:bg-white/25 text-white'
+                                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                Annuler
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(msg.id)}
+                              aria-label="Supprimer le message"
+                              title="Supprimer ce message"
+                              className={`p-1 -m-1 rounded-md transition-colors ${
+                                mine
+                                  ? 'text-white/70 hover:text-white hover:bg-white/15'
+                                  : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50'
+                              }`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
