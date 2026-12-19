@@ -184,6 +184,8 @@
         "shopName": { "type": "string", "maxLength": 80 },
         "lastMessage": { "type": "string", "maxLength": 300 },
         "lastSenderId": { "type": "string", "maxLength": 128 },
+        "hiddenFor": { "type": "array" },
+        "unreadFor": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

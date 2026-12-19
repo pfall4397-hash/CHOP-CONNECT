@@ -792,7 +792,7 @@ export function PublishView() {
             <span>Photos de la publication (jusqu’à 3 photos)</span>
             <span className="font-mono-num font-semibold">{imageUrls.length}/3</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => openCamera(false)}
@@ -825,20 +825,9 @@ export function PublishView() {
                 onChange={(e) => handleGalleryUpload(e, 'video')}
               />
             </label>
-
-            <label className="h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 cursor-pointer">
-              <Mic className="w-4 h-4 text-emerald-600" />
-              Audio (optionnel)
-              <input
-                type="file"
-                accept="audio/*"
-                className="hidden"
-                onChange={(e) => handleGalleryUpload(e, 'audio')}
-              />
-            </label>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Formats acceptés : photos JPG/PNG/WebP, vidéos MP4/WebM/MOV et audio MP3/M4A/OGG.
+            Formats acceptés : photos JPG/PNG/WebP et vidéos MP4/WebM/MOV.
           </p>
           <div className="flex flex-col sm:flex-row gap-2 pt-1">
             <div className="relative flex-1">

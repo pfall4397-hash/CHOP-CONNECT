@@ -233,7 +233,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'participantIds', 'participantNames', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'participantIds', 'participantNames', 'shopId', 'shopName',
-          'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt'
+          'lastMessage', 'lastSenderId', 'hiddenFor', 'unreadFor', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.participantIds is list && data.participantIds.size() == 2
@@ -243,6 +243,8 @@ service cloud.firestore {
         && (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 80))
         && (!('lastMessage' in data) || (data.lastMessage is string && data.lastMessage.size() <= 300))
         && (!('lastSenderId' in data) || (data.lastSenderId is string && data.lastSenderId.size() <= 128))
+        && (!('hiddenFor' in data) || (data.hiddenFor is list && data.hiddenFor.size() <= 2 && (data.hiddenFor.size() == 0 || data.hiddenFor[0] is string) && (data.hiddenFor.size() < 2 || data.hiddenFor[1] is string)))
+        && (!('unreadFor' in data) || (data.unreadFor is list && data.unreadFor.size() <= 2 && (data.unreadFor.size() == 0 || data.unreadFor[0] is string) && (data.unreadFor.size() < 2 || data.unreadFor[1] is string)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -761,9 +763,17 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().participantIds == existing().participantIds
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && (request.auth.uid in existing().participantIds || isAdmin())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt']);
+        && (
+          (
+            incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'hiddenFor', 'unreadFor', 'updatedAt'])
+          ) ||
+          (
+            incoming().updatedAt == existing().updatedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFor', 'unreadFor'])
+          )
+        );
       allow delete: if isValidId(conversationId) && isAdmin();
 
       match /messages/{messageId} {

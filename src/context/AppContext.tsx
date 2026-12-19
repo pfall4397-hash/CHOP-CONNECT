@@ -876,7 +876,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       convIndexedQ,
       convFallbackQ,
       (snap) => {
-        const list = snap.docs.map((d) => ({ ...(d.data() as Conversation), id: d.id }));
+        const list = snap.docs
+          .map((d) => ({ ...(d.data() as Conversation), id: d.id }))
+          .filter((c) => !Array.isArray(c.hiddenFor) || !c.hiddenFor.includes(uid));
         list.sort((a, b) => getTimestampMs(b.updatedAt || b.createdAt) - getTimestampMs(a.updatedAt || a.createdAt));
         setConversations(list);
       },
@@ -1734,10 +1736,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             shopName: safeShopName,
             lastMessage: previewMessage,
             lastSenderId: firebaseUser.uid,
+            hiddenFor: [],
+            unreadFor: product ? [otherUid] : [],
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
           hasWrites = true;
+        } else {
+          const existingHidden = Array.isArray(snap.data()?.hiddenFor) ? (snap.data()?.hiddenFor as string[]) : [];
+          if (!product && existingHidden.includes(firebaseUser.uid)) {
+            batch.update(convRef, {
+              hiddenFor: existingHidden.filter((id) => id !== firebaseUser.uid),
+            });
+            hasWrites = true;
+          }
         }
 
         if (product) {
@@ -1758,6 +1770,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             batch.update(convRef, {
               lastMessage: previewMessage,
               lastSenderId: firebaseUser.uid,
+              hiddenFor: [],
+              unreadFor: [otherUid],
               updatedAt: serverTimestamp(),
             });
           }

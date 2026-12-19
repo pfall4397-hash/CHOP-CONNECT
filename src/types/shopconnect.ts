@@ -176,6 +176,8 @@ export interface Conversation {
   shopName?: string;
   lastMessage?: string;
   lastSenderId?: string;
+  hiddenFor?: string[];
+  unreadFor?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
