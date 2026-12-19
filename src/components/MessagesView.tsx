@@ -54,6 +54,7 @@ export function MessagesView() {
     firebaseUser,
     userProfile,
     isAdmin,
+    canBuy,
     conversations,
     activeConversationId,
     setActiveConversationId,
@@ -1050,7 +1051,7 @@ export function MessagesView() {
                               {formatXOF(msg.productPrice || 0)}
                             </p>
                           </div>
-                          {msg.productId && (
+                          {msg.productId && canBuy && (
                             <button
                               type="button"
                               onClick={() => {

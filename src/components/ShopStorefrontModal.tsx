@@ -19,6 +19,7 @@ export function ShopStorefrontModal() {
   const {
     firebaseUser,
     userProfile,
+    canBuy,
     shops,
     selectedShopView,
     setSelectedShopView,
@@ -196,6 +197,7 @@ export function ShopStorefrontModal() {
                           imageUrl={product.imageUrl}
                           imageUrls={product.imageUrls}
                           videoUrl={product.videoUrl}
+                          audioUrl={product.audioUrl}
                           compact
                         />
                       </div>
@@ -219,31 +221,33 @@ export function ShopStorefrontModal() {
                             </span>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={outOfStock}
-                            onClick={() => {
-                              addToCart(product, 1);
-                              setSelectedShopView(null);
-                              setIsCartOpen(true);
-                            }}
-                            className="flex-1 min-h-[38px] py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                          >
-                            <ShoppingBag className="w-3.5 h-3.5" />
-                            {outOfStock ? 'Épuisé' : 'Acheter'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={outOfStock}
-                            onClick={() => addToCart(product, 1)}
-                            aria-label="Ajouter au panier"
-                            title="Ajouter au panier"
-                            className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center justify-center disabled:opacity-50"
-                          >
-                            <ShoppingCart className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        {canBuy && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() => {
+                                addToCart(product, 1);
+                                setSelectedShopView(null);
+                                setIsCartOpen(true);
+                              }}
+                              className="flex-1 min-h-[38px] py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                            >
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                              {outOfStock ? 'Épuisé' : 'Acheter'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() => addToCart(product, 1)}
+                              aria-label="Ajouter au panier"
+                              title="Ajouter au panier"
+                              className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center justify-center disabled:opacity-50"
+                            >
+                              <ShoppingCart className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );

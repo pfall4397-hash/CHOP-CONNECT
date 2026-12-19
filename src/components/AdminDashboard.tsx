@@ -34,7 +34,7 @@ import {
 } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
-import type { Order, ReportRecord, Shop, UserProfile } from '../types/shopconnect';
+import type { Order, ReportRecord, RoleChangeRequest, Shop, UserProfile } from '../types/shopconnect';
 import {
   clampStr,
   DEFAULT_SHOP_PLACEHOLDER,
@@ -57,7 +57,7 @@ const ROLE_LABELS: Record<string, string> = {
   client: 'Client',
 };
 
-type AdminSection = 'overview' | 'shops' | 'users' | 'products' | 'orders' | 'reports';
+type AdminSection = 'overview' | 'shops' | 'users' | 'roleRequests' | 'products' | 'orders' | 'reports';
 type PaginatedCollection = Exclude<AdminSection, 'overview'>;
 
 const ADMIN_PAGE_SIZE = 20;
@@ -89,10 +89,13 @@ export function AdminDashboard() {
   const [allShops, setAllShops] = useState<Shop[]>([]);
   const [allOrders, setAllOrders] = useState<Order[]>([]);
   const [allReports, setAllReports] = useState<ReportRecord[]>([]);
+  const [allRoleRequests, setAllRoleRequests] = useState<RoleChangeRequest[]>([]);
+  const [roleNoteDrafts, setRoleNoteDrafts] = useState<Record<string, string>>({});
   const [allProducts, setAllProducts] = useState<AdminProductSummary[]>([]);
   const [counts, setCounts] = useState({
     shops: 0,
     users: 0,
+    roleRequests: 0,
     products: 0,
     orders: 0,
     payments: 0,
@@ -101,6 +104,7 @@ export function AdminDashboard() {
   const cursorsRef = useRef<Record<PaginatedCollection, QueryDocumentSnapshot<DocumentData> | null>>({
     shops: null,
     users: null,
+    roleRequests: null,
     products: null,
     orders: null,
     reports: null,
@@ -108,6 +112,7 @@ export function AdminDashboard() {
   const [hasMore, setHasMore] = useState<Record<PaginatedCollection, boolean>>({
     shops: false,
     users: false,
+    roleRequests: false,
     products: false,
     orders: false,
     reports: false,
@@ -116,6 +121,7 @@ export function AdminDashboard() {
   const indexSupportedRef = useRef<Record<PaginatedCollection, boolean>>({
     shops: true,
     users: true,
+    roleRequests: true,
     products: true,
     orders: true,
     reports: true,
@@ -133,9 +139,10 @@ export function AdminDashboard() {
   const loadCounts = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const [sCnt, uCnt, pCnt, oCnt, payCnt, rCnt] = await Promise.all([
+      const [sCnt, uCnt, rrCnt, pCnt, oCnt, payCnt, rCnt] = await Promise.all([
         getCountFromServer(collection(db, 'shops')),
         getCountFromServer(collection(db, 'users')),
+        getCountFromServer(query(collection(db, 'roleRequests'), where('status', '==', 'pending'))).catch(() => ({ data: () => ({ count: 0 }) })),
         getCountFromServer(collection(db, 'products')),
         getCountFromServer(collection(db, 'orders')),
         getCountFromServer(collection(db, 'payments')),
@@ -144,6 +151,7 @@ export function AdminDashboard() {
       setCounts({
         shops: sCnt.data().count,
         users: uCnt.data().count,
+        roleRequests: rrCnt.data().count,
         products: pCnt.data().count,
         orders: oCnt.data().count,
         payments: payCnt.data().count,
@@ -212,6 +220,9 @@ export function AdminDashboard() {
         } else if (col === 'reports') {
           const page = snap.docs.map((d) => ({ ...(d.data() as ReportRecord), id: d.id }));
           setAllReports((prev) => (append ? [...prev, ...page] : page));
+        } else if (col === 'roleRequests') {
+          const page = snap.docs.map((d) => ({ ...(d.data() as RoleChangeRequest), id: d.id }));
+          setAllRoleRequests((prev) => (append ? [...prev, ...page] : page));
         } else if (col === 'products') {
           const page = snap.docs.map((d) => {
             const data = d.data();
@@ -428,6 +439,66 @@ export function AdminDashboard() {
     }
   };
 
+  const handleReviewRoleRequest = async (req: RoleChangeRequest, decision: 'approved' | 'rejected') => {
+    if (!firebaseUser) return;
+    setBusyActionId(req.id);
+    const note = clampStr(roleNoteDrafts[req.id] || '', 500);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'roleRequests', req.id), {
+        status: decision,
+        adminNote: note,
+        reviewedBy: firebaseUser.uid,
+        updatedAt: serverTimestamp(),
+      });
+      if (decision === 'approved') {
+        batch.update(doc(db, 'users', req.userId), {
+          role: 'merchant',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      batch.set(doc(db, 'notifications', notifId), {
+        id: notifId,
+        recipientId: req.userId,
+        senderId: firebaseUser.uid,
+        title: decision === 'approved' ? 'Demande Commerçant acceptée' : 'Demande Commerçant refusée',
+        body: clampStr(
+          decision === 'approved'
+            ? `Votre compte est désormais Commerçant pour « ${req.shopName} ». Vous pouvez créer votre boutique dans Publier.`
+            : `Votre demande pour « ${req.shopName} » a été refusée.${note ? ` Motif : ${note}` : ''}`,
+          300,
+        ),
+        type: 'system',
+        linkTab: decision === 'approved' ? 'publier' : 'profil',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setAllRoleRequests((prev) =>
+        prev.map((item) => (item.id === req.id ? { ...item, status: decision, adminNote: note } : item)),
+      );
+      setAllUsers((prev) =>
+        decision === 'approved'
+          ? prev.map((u) => (u.uid === req.userId ? { ...u, role: 'merchant' } : u))
+          : prev,
+      );
+      setCounts((prev) => ({
+        ...prev,
+        roleRequests: Math.max(0, prev.roleRequests - (req.status === 'pending' ? 1 : 0)),
+      }));
+      notifyToast(
+        decision === 'approved' ? 'Compte promu au rôle Commerçant' : 'Demande refusée',
+        decision === 'approved' ? 'success' : 'info',
+      );
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de traiter cette demande.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `roleRequests/${req.id}`);
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -464,6 +535,7 @@ export function AdminDashboard() {
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {[
           { id: 'overview', label: 'Statistiques & Commissions' },
+          { id: 'roleRequests', label: `Demandes Commerçant (${counts.roleRequests})` },
           { id: 'shops', label: `Boutiques (${counts.shops})` },
           { id: 'users', label: `Utilisateurs (${counts.users})` },
           { id: 'products', label: `Produits (${counts.products})` },
@@ -626,6 +698,86 @@ export function AdminDashboard() {
                 className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
               >
                 {loadingMoreKey === 'users' ? 'Chargement...' : 'Charger plus d’utilisateurs'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {section === 'roleRequests' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800">
+          {allRoleRequests.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">Aucune demande de passage Commerçant.</div>
+          ) : (
+            allRoleRequests.map((req) => (
+              <div key={req.id} className="p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100">{req.shopName}</span>
+                      <span
+                        className={`text-[11px] font-semibold uppercase ${
+                          req.status === 'approved'
+                            ? 'text-emerald-600'
+                            : req.status === 'rejected'
+                              ? 'text-rose-600'
+                              : 'text-amber-600'
+                        }`}
+                      >
+                        {req.status === 'approved' ? 'Acceptée' : req.status === 'rejected' ? 'Refusée' : 'En attente'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {req.userName} {req.userEmail ? `· ${req.userEmail}` : ''} · {formatRelativeDate(req.createdAt)}
+                    </p>
+                    <p className="text-xs text-slate-700 dark:text-slate-300 break-words">{req.motivation}</p>
+                    {req.adminNote && (
+                      <p className="text-[11px] text-slate-500 italic">Note : {req.adminNote}</p>
+                    )}
+                  </div>
+                </div>
+                {req.status === 'pending' && (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      maxLength={500}
+                      value={roleNoteDrafts[req.id] || ''}
+                      onChange={(e) => setRoleNoteDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))}
+                      placeholder="Note ou motif optionnel..."
+                      className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busyActionId === req.id}
+                        onClick={() => void handleReviewRoleRequest(req, 'approved')}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                      >
+                        Accepter
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyActionId === req.id}
+                        onClick={() => void handleReviewRoleRequest(req, 'rejected')}
+                        className="px-3.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold disabled:opacity-50"
+                      >
+                        Refuser
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+          {hasMore.roleRequests && (
+            <div className="p-4 flex justify-center">
+              <button
+                type="button"
+                disabled={loadingMoreKey === 'roleRequests'}
+                onClick={() => void fetchCollectionPage('roleRequests', true)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                {loadingMoreKey === 'roleRequests' ? 'Chargement...' : 'Charger plus de demandes'}
               </button>
             </div>
           )}

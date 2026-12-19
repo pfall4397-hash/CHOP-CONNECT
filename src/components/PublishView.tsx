@@ -15,8 +15,9 @@ import {
   FolderOpen,
   Upload,
   Link2,
+  Mic,
 } from 'lucide-react';
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
 import { PRODUCT_CATEGORIES } from '../types/shopconnect';
@@ -40,8 +41,10 @@ export function PublishView() {
   const {
     firebaseUser,
     userProfile,
+    canPublish,
     myShop,
     products,
+    setActiveTab,
     setIsAuthModalOpen,
     uploadMediaFile,
     storedFiles,
@@ -96,6 +99,7 @@ export function PublishView() {
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [videoUrl, setVideoUrl] = useState('');
+  const [audioUrl, setAudioUrl] = useState('');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [mediaLinkDraft, setMediaLinkDraft] = useState('');
   const [submittingProduct, setSubmittingProduct] = useState(false);
@@ -285,7 +289,7 @@ export function PublishView() {
     }
   };
 
-  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>, expected: 'image' | 'video' | 'logo') => {
+  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>, expected: 'image' | 'video' | 'audio' | 'logo') => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
@@ -310,6 +314,10 @@ export function PublishView() {
           setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
         }
         notifyToast('Vidéo importée avec succès', 'success');
+      } else if (expected === 'audio') {
+        const uploaded = await uploadMediaFile(files[0]);
+        setAudioUrl(uploaded.url);
+        notifyToast('Fichier audio ajouté à la publication', 'success');
       } else {
         const remaining = 3 - imageUrls.length;
         const filesToUpload = files.slice(0, remaining);
@@ -357,6 +365,13 @@ export function PublishView() {
     }
     const lowerPath = parsed.pathname.toLowerCase();
     const isVideoLink = /\.(mp4|webm|mov|m4v|ogv|3gp)$/.test(lowerPath);
+    const isAudioLink = /\.(mp3|m4a|ogg|oga|wav|aac|opus)$/.test(lowerPath);
+    if (isAudioLink) {
+      setAudioUrl(trimmed);
+      setMediaLinkDraft('');
+      notifyToast('Lien audio ajouté à la publication', 'success');
+      return;
+    }
     if (isVideoLink) {
       setMediaType('video');
       setVideoUrl(trimmed);
@@ -383,6 +398,10 @@ export function PublishView() {
       setIsAuthModalOpen(true);
       return;
     }
+    if (!canPublish) {
+      notifyToast('La création de boutique est réservée aux comptes Commerçant.', 'error');
+      return;
+    }
     if (!firebaseUser.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de créer votre boutique.', 'info');
       return;
@@ -396,10 +415,7 @@ export function PublishView() {
     setCreatingShop(true);
     const shopId = sanitizeId(`shop_${firebaseUser.uid.slice(0, 12)}_${Date.now().toString(36)}`);
     try {
-      const userRef = doc(db, 'users', firebaseUser.uid);
-      const userSnap = await getDoc(userRef).catch(() => null);
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'shops', shopId), {
+      await setDoc(doc(db, 'shops', shopId), {
         id: shopId,
         ownerId: firebaseUser.uid,
         name: cleanName,
@@ -417,13 +433,6 @@ export function PublishView() {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      if (userSnap?.exists()) {
-        batch.update(userRef, {
-          role: userProfile?.role === 'admin' ? 'admin' : 'merchant',
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
       notifyToast('Votre boutique indépendante est créée !', 'success');
     } catch (err) {
       notifyToast(getFriendlyErrorMessage(err, 'Impossible de créer la boutique.'), 'error');
@@ -442,11 +451,15 @@ export function PublishView() {
     setMediaType('image');
     setImageUrls([]);
     setVideoUrl('');
+    setAudioUrl('');
   };
 
   const handlePublishProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !myShop) return;
+    if (!firebaseUser || !myShop || !canPublish) {
+      notifyToast('La publication de produits est réservée aux comptes Commerçant.', 'error');
+      return;
+    }
     if (!firebaseUser.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de publier un produit.', 'info');
       return;
@@ -475,6 +488,7 @@ export function PublishView() {
     const finalImage = cleanImages[0];
     const safeShopName = clampStr(myShop.name || 'Boutique', 80) || 'Boutique';
     const cleanVideoUrl = mediaType === 'video' ? clampStr(videoUrl, 300) : '';
+    const cleanAudioUrl = clampStr(audioUrl, 300);
     const finalMediaType: 'image' | 'video' = cleanVideoUrl ? 'video' : 'image';
 
     setSubmittingProduct(true);
@@ -490,6 +504,7 @@ export function PublishView() {
           imageUrl: finalImage,
           imageUrls: cleanImages,
           videoUrl: cleanVideoUrl,
+          audioUrl: cleanAudioUrl,
           status: numStock > 0 ? 'active' : 'out_of_stock',
           shopName: safeShopName,
           updatedAt: serverTimestamp(),
@@ -513,6 +528,7 @@ export function PublishView() {
           imageUrl: finalImage,
           imageUrls: cleanImages,
           videoUrl: cleanVideoUrl,
+          audioUrl: cleanAudioUrl,
           likesCount: 0,
           commentsCount: 0,
           sharesCount: 0,
@@ -547,10 +563,15 @@ export function PublishView() {
           : [],
     );
     setVideoUrl(p.videoUrl || '');
+    setAudioUrl(p.audioUrl || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleDeleteProduct = async (productId: string) => {
+    if (!canPublish) {
+      notifyToast('Action réservée aux comptes Commerçant.', 'error');
+      return;
+    }
     if (!firebaseUser?.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de supprimer un produit.', 'info');
       return;
@@ -581,6 +602,36 @@ export function PublishView() {
         >
           Se connecter / S’inscrire
         </button>
+      </div>
+    );
+  }
+
+  if (!canPublish) {
+    return (
+      <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
+        <Store className="w-10 h-10 text-slate-400 mx-auto" />
+        <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+          Espace réservé aux commerçants
+        </h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Votre compte {userProfile?.role === 'courier' ? 'Livreur' : 'Client'} ne permet pas de créer une boutique ni de publier des produits. Vous pouvez découvrir le catalogue, discuter avec les vendeurs et suivre vos commandes.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('accueil')}
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+          >
+            Retour à l’accueil
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('profil')}
+            className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Voir mon profil
+          </button>
+        </div>
       </div>
     );
   }
@@ -741,7 +792,7 @@ export function PublishView() {
             <span>Photos de la publication (jusqu’à 3 photos)</span>
             <span className="font-mono-num font-semibold">{imageUrls.length}/3</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <button
               type="button"
               onClick={() => openCamera(false)}
@@ -774,9 +825,20 @@ export function PublishView() {
                 onChange={(e) => handleGalleryUpload(e, 'video')}
               />
             </label>
+
+            <label className="h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 cursor-pointer">
+              <Mic className="w-4 h-4 text-emerald-600" />
+              Audio (optionnel)
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => handleGalleryUpload(e, 'audio')}
+              />
+            </label>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Formats acceptés : photos JPG/PNG/WebP et vidéos MP4, WebM ou MOV jusqu’à 15 Mo.
+            Formats acceptés : photos JPG/PNG/WebP, vidéos MP4/WebM/MOV et audio MP3/M4A/OGG.
           </p>
           <div className="flex flex-col sm:flex-row gap-2 pt-1">
             <div className="relative flex-1">
@@ -791,7 +853,7 @@ export function PublishView() {
                     handleAddDirectMediaLink();
                   }
                 }}
-                placeholder="Ou coller un lien HTTPS direct (photo ou vidéo)..."
+                placeholder="Ou coller un lien HTTPS direct (photo, vidéo ou audio)..."
                 className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </div>
@@ -849,7 +911,7 @@ export function PublishView() {
           </div>
         )}
 
-        {(imageUrls.length > 0 || videoUrl) && (
+        {(imageUrls.length > 0 || videoUrl || audioUrl) && (
           <div className="space-y-3">
             <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 aspect-[16/10]">
               <ProductMediaCarousel
@@ -858,6 +920,7 @@ export function PublishView() {
                 imageUrl={imageUrls[0] || DEFAULT_PRODUCT_PLACEHOLDER}
                 imageUrls={imageUrls}
                 videoUrl={videoUrl}
+                audioUrl={audioUrl}
               />
             </div>
 
@@ -913,6 +976,19 @@ export function PublishView() {
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Retirer la vidéo
+                </button>
+              </div>
+            )}
+            {audioUrl && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs">
+                <audio src={resolveMediaUrl(audioUrl, '')} controls preload="metadata" className="h-8 w-full sm:flex-1" />
+                <button
+                  type="button"
+                  onClick={() => setAudioUrl('')}
+                  className="text-rose-600 hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Retirer l’audio
                 </button>
               </div>
             )}

@@ -91,6 +91,7 @@ export interface Product {
   imageUrl: string;
   imageUrls?: string[];
   videoUrl?: string;
+  audioUrl?: string;
   likesCount: number;
   commentsCount: number;
   sharesCount: number;
@@ -145,6 +146,7 @@ export interface Order {
   paymentId?: string;
   orderStatus: OrderStatus;
   disputeReason?: string;
+  hiddenByBuyer?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -225,4 +227,22 @@ export interface StoredMediaFile {
   size: number;
   createdAt: string;
   provider?: 'supabase' | 'imgbb' | 'local';
+}
+
+export type RoleRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface RoleChangeRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail?: string;
+  currentRole: 'client';
+  requestedRole: 'merchant';
+  shopName: string;
+  motivation: string;
+  status: RoleRequestStatus;
+  adminNote?: string;
+  reviewedBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }

@@ -29,6 +29,17 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
+    function userRole() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : '';
+    }
+    function isClientRole() {
+      return isSignedIn() && userRole() == 'client';
+    }
+    function isMerchantRole() {
+      return isSignedIn() && userRole() == 'merchant';
+    }
 
     // 3. Entity Validation Blueprints (No existing() or diff() inside!)
     function isValidUser(data) {
@@ -99,7 +110,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'shopId', 'ownerId', 'shopName', 'shopVerified', 'title', 'description',
-          'price', 'stock', 'soldCount', 'category', 'mediaType', 'imageUrl', 'imageUrls', 'videoUrl',
+          'price', 'stock', 'soldCount', 'category', 'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl',
           'likesCount', 'commentsCount', 'sharesCount', 'lastCommentId', 'lastOrderId',
           'status', 'createdAt', 'updatedAt'
         ])
@@ -118,6 +129,7 @@ service cloud.firestore {
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 300))
         && (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 3 && (data.imageUrls.size() == 0 || (data.imageUrls[0] is string && data.imageUrls[0].size() <= 300))))
         && (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 300))
+        && (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 300))
         && (!('likesCount' in data) || (data.likesCount is number && data.likesCount >= 0))
         && (!('commentsCount' in data) || (data.commentsCount is number && data.commentsCount >= 0))
         && (!('sharesCount' in data) || (data.sharesCount is number && data.sharesCount >= 0))
@@ -159,7 +171,7 @@ service cloud.firestore {
           'deliveryLat', 'deliveryLng',
           'shopId', 'shopOwnerId', 'shopName', 'courierId', 'courierName', 'items',
           'subtotal', 'deliveryFee', 'commissionAmount', 'totalAmount', 'paymentMethod',
-          'paymentStatus', 'paymentId', 'orderStatus', 'disputeReason', 'createdAt', 'updatedAt'
+          'paymentStatus', 'paymentId', 'orderStatus', 'disputeReason', 'hiddenByBuyer', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.buyerId)
@@ -185,6 +197,7 @@ service cloud.firestore {
         && (!('paymentId' in data) || isValidId(data.paymentId))
         && data.orderStatus in ['pending', 'confirmed', 'preparing', 'in_delivery', 'delivered', 'cancelled', 'disputed', 'refunded']
         && (!('disputeReason' in data) || (data.disputeReason is string && data.disputeReason.size() <= 500))
+        && (!('hiddenByBuyer' in data) || data.hiddenByBuyer is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -293,6 +306,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRoleRequest(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'currentRole', 'requestedRole',
+          'shopName', 'motivation', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userEmail', 'currentRole', 'requestedRole',
+          'shopName', 'motivation', 'status', 'adminNote', 'reviewedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 120))
+        && data.currentRole == 'client'
+        && data.requestedRole == 'merchant'
+        && data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 80
+        && data.motivation is string && data.motivation.size() >= 5 && data.motivation.size() <= 500
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 500))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
 
     // Admins Registry
@@ -324,9 +362,9 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId)
-            && incoming().role in ['client', 'merchant', 'courier']
+            && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'phone', 'role', 'photoUrl', 'city', 'address',
+              'displayName', 'phone', 'photoUrl', 'city', 'address',
               'themePreference', 'blockedUserIds', 'likedProductIds', 'followedShopIds', 'updatedAt'
             ])
           )
@@ -347,7 +385,11 @@ service cloud.firestore {
         && incoming().followersCount == 0
         && (!('totalSalesCount' in incoming()) || incoming().totalSalesCount == 0)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          isMerchantRole()
+        );
       allow update: if isSignedIn()
         && isValidId(shopId)
         && isValidShop(incoming())
@@ -359,6 +401,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid
+            && isMerchantRole()
             && incoming().isVerified == existing().isVerified
             && incoming().followersCount == existing().followersCount
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -383,7 +426,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(shopId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow delete: if isValidId(shopId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid && isMerchantRole()));
 
       // Users can ONLY read, create, update, or delete their OWN follower document
       match /followers/{followerId} {
@@ -426,7 +469,11 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/shops/$(incoming().shopId))
-        && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid;
+        && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid
+        && (
+          isAdmin() ||
+          isMerchantRole()
+        );
       allow update: if isSignedIn()
         && isValidId(productId)
         && isValidProduct(incoming())
@@ -439,9 +486,10 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid
+            && isMerchantRole()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'price', 'stock', 'category',
-              'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'status', 'shopName', 'updatedAt'
+              'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl', 'status', 'shopName', 'updatedAt'
             ])
           ) ||
           (
@@ -483,7 +531,8 @@ service cloud.firestore {
             )
           ) ||
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'soldCount', 'status', 'lastOrderId', 'updatedAt'])
+            isClientRole()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'soldCount', 'status', 'lastOrderId', 'updatedAt'])
             && existing().status == 'active'
             && isValidId(incoming().lastOrderId)
             && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
@@ -500,7 +549,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(productId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow delete: if isValidId(productId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid && isMerchantRole()));
 
       // Users can ONLY read, create, update, or delete their OWN like document
       match /likes/{userId} {
@@ -561,6 +610,7 @@ service cloud.firestore {
         && isValidOrder(incoming())
         && incoming().id == orderId
         && incoming().buyerId == request.auth.uid
+        && isClientRole()
         && incoming().orderStatus == 'pending'
         && (!('courierId' in incoming()) || incoming().courierId == '')
         && (
@@ -587,6 +637,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
+          (
+            existing().buyerId == request.auth.uid
+            && existing().orderStatus in ['delivered', 'refunded']
+            && incoming().hiddenByBuyer == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByBuyer', 'updatedAt'])
+          ) ||
           (
             !(existing().orderStatus in ['refunded', 'cancelled']) && (
               (
@@ -641,6 +697,7 @@ service cloud.firestore {
         && isValidPayment(incoming())
         && incoming().id == paymentId
         && incoming().buyerId == request.auth.uid
+        && isClientRole()
         && (
           incoming().status == 'pending' ||
           (incoming().method == 'wave' && incoming().status == 'succeeded')
@@ -817,6 +874,34 @@ service cloud.firestore {
         && isValidPlatformSettings(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // Role Change Requests (Client -> Merchant, approved/rejected strictly by Admin)
+    match /roleRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidRoleRequest(incoming())
+        && incoming().id == requestId
+        && incoming().userId == request.auth.uid
+        && incoming().currentRole == 'client'
+        && incoming().requestedRole == 'merchant'
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isClientRole();
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isAdmin()
+        && isValidRoleRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['approved', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedBy', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isSignedIn() && (isAdmin() || (existing().userId == request.auth.uid && existing().status == 'pending'));
     }
   }
 }

@@ -28,6 +28,7 @@ export function SearchView() {
     shops,
     firebaseUser,
     userProfile,
+    canBuy,
     followedShopIds,
     toggleFollowShop,
     addToCart,
@@ -327,6 +328,7 @@ export function SearchView() {
                       imageUrl={product.imageUrl}
                       imageUrls={product.imageUrls}
                       videoUrl={product.videoUrl}
+                      audioUrl={product.audioUrl}
                       compact
                     />
                   </div>
@@ -363,36 +365,43 @@ export function SearchView() {
                     </div>
 
                     <div className="flex items-center gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          addToCart(product, 1);
-                          setIsCartOpen(true);
-                        }}
-                        disabled={outOfStock}
-                        className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-                        {outOfStock ? 'Épuisé' : 'Acheter'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => addToCart(product, 1)}
-                        disabled={outOfStock}
-                        aria-label="Ajouter au panier"
-                        title="Ajouter au panier"
-                        className="min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center disabled:opacity-50"
-                      >
-                        <ShoppingCart className="w-4 h-4" />
-                      </button>
+                      {canBuy && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              addToCart(product, 1);
+                              setIsCartOpen(true);
+                            }}
+                            disabled={outOfStock}
+                            className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                            {outOfStock ? 'Épuisé' : 'Acheter'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addToCart(product, 1)}
+                            disabled={outOfStock}
+                            aria-label="Ajouter au panier"
+                            title="Ajouter au panier"
+                            className="min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center disabled:opacity-50"
+                          >
+                            <ShoppingCart className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => openChatWithMerchant(shop, product)}
                         aria-label="Contacter le commerçant"
                         title="Contacter le commerçant"
-                        className="min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center"
+                        className={`min-h-[40px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 text-xs font-semibold ${
+                          canBuy ? '' : 'flex-1'
+                        }`}
                       >
                         <MessageCircle className="w-4 h-4" />
+                        {!canBuy && <span>Contacter</span>}
                       </button>
                     </div>
                   </div>

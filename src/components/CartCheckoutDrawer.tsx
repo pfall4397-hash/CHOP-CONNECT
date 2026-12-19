@@ -40,6 +40,7 @@ export function CartCheckoutDrawer() {
     removeFromCart,
     firebaseUser,
     userProfile,
+    canBuy,
     setIsAuthModalOpen,
     shops,
     firestoreProductIds,
@@ -149,6 +150,10 @@ export function CartCheckoutDrawer() {
     e.preventDefault();
     if (!firebaseUser) {
       setIsAuthModalOpen(true);
+      return;
+    }
+    if (!canBuy) {
+      notifyToast('Les achats et commandes sont strictement réservés aux comptes Client.', 'error');
       return;
     }
     if (!firebaseUser.emailVerified) {
@@ -569,7 +574,17 @@ export function CartCheckoutDrawer() {
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
-          {confirmedOrders.length > 0 ? (
+          {firebaseUser && !canBuy ? (
+            <div className="py-16 text-center space-y-3">
+              <ShoppingBag className="w-10 h-10 text-slate-400 mx-auto" />
+              <p className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Achats réservés aux comptes Client
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
+                Votre compte {userProfile?.role === 'merchant' ? 'Commerçant' : userProfile?.role === 'admin' ? 'Administrateur' : 'Livreur'} ne peut pas passer de commande ni utiliser le panier.
+              </p>
+            </div>
+          ) : confirmedOrders.length > 0 ? (
             <div className="py-6 text-center space-y-4">
               <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-8 h-8" />
@@ -966,7 +981,7 @@ export function CartCheckoutDrawer() {
           )}
         </div>
 
-        {confirmedOrders.length === 0 && cartItems.length > 0 && (
+        {canBuy && confirmedOrders.length === 0 && cartItems.length > 0 && (
           <div className="p-4 sm:p-6 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-3 shrink-0">
             <div className="space-y-1.5 text-sm">
               <div className="flex justify-between text-slate-600 dark:text-slate-400">

@@ -43,11 +43,19 @@ function MainShell() {
     toggleTheme,
     firebaseUser,
     userProfile,
+    canPublish,
+    canBuy,
     setIsAuthModalOpen,
     notifications,
     toasts,
     dismissToast,
   } = useApp();
+
+  const showPublishNav = canPublish;
+  const visibleNavTabs = showPublishNav ? NAV_TABS : NAV_TABS.filter((tab) => tab.id !== 'publier');
+  const visibleMobileNavTabs = showPublishNav
+    ? MOBILE_NAV_TABS
+    : MOBILE_NAV_TABS.filter((tab) => tab.id !== 'publier');
 
   const totalCartQty = cartItems.reduce((s, item) => s + item.quantity, 0);
   const unreadNotifs = notifications.filter((n) => !n.read).length;
@@ -119,7 +127,7 @@ function MainShell() {
 
           {/* Zone 2: 5 Single-Line Navigation Links (Desktop) */}
           <nav className="hidden md:flex items-center gap-6 lg:gap-7" aria-label="Navigation principale">
-            {NAV_TABS.map((tab) => {
+            {visibleNavTabs.map((tab) => {
               const active = activeTab === tab.id;
               return (
                 <button
@@ -154,15 +162,17 @@ function MainShell() {
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setIsCartOpen(true)}
-              aria-label="Ouvrir le panier"
-              className="h-9 sm:min-h-[40px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-            >
-              <ShoppingBag className="w-4 h-4 text-emerald-600" />
-              <span className="font-mono-num">{totalCartQty}</span>
-            </button>
+            {canBuy && (
+              <button
+                type="button"
+                onClick={() => setIsCartOpen(true)}
+                aria-label="Ouvrir le panier"
+                className="h-9 sm:min-h-[40px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              >
+                <ShoppingBag className="w-4 h-4 text-emerald-600" />
+                <span className="font-mono-num">{totalCartQty}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -235,11 +245,11 @@ function MainShell() {
       {/* Mobile Fixed 4-Tab Thumb Bar (YouTube-style auto-hide on scroll) */}
       <nav
         aria-label="Navigation mobile"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-16 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-4 items-center transition-transform duration-300 ease-out will-change-transform ${
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-16 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid ${visibleMobileNavTabs.length === 3 ? 'grid-cols-3' : 'grid-cols-4'} items-center transition-transform duration-300 ease-out will-change-transform ${
           mobileNavVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'
         }`}
       >
-        {MOBILE_NAV_TABS.map((tab) => {
+        {visibleMobileNavTabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (

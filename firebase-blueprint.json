@@ -79,6 +79,7 @@
         "imageUrl": { "type": "string", "maxLength": 300 },
         "imageUrls": { "type": "array" },
         "videoUrl": { "type": "string", "maxLength": 300 },
+        "audioUrl": { "type": "string", "maxLength": 300 },
         "likesCount": { "type": "number" },
         "commentsCount": { "type": "number" },
         "sharesCount": { "type": "number" },
@@ -143,6 +144,7 @@
         "paymentId": { "type": "string", "maxLength": 128 },
         "orderStatus": { "type": "string", "enum": ["pending", "confirmed", "preparing", "in_delivery", "delivered", "cancelled", "disputed", "refunded"] },
         "disputeReason": { "type": "string", "maxLength": 500 },
+        "hiddenByBuyer": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -264,6 +266,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "createdAt"]
+    },
+    "RoleChangeRequest": {
+      "title": "RoleChangeRequest",
+      "description": "Demande d'un client pour passer au statut Commerçant (validée par l'administrateur).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "currentRole": { "type": "string", "enum": ["client"] },
+        "requestedRole": { "type": "string", "enum": ["merchant"] },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "motivation": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "currentRole", "requestedRole", "shopName", "motivation", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -322,6 +345,10 @@
     "/platformSettings/{settingId}": {
       "schema": { "$ref": "#/entities/PlatformSettings" },
       "description": "Paramètres de commission et configuration administrateur."
+    },
+    "/roleRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/RoleChangeRequest" },
+      "description": "Demandes de changement de rôle Client vers Commerçant soumises à l'administration."
     }
   }
 }

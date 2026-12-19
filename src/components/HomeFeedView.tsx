@@ -380,6 +380,8 @@ export function HomeFeedView() {
     setActiveTab,
     firebaseUser,
     userProfile,
+    canPublish,
+    canBuy,
     setIsAuthModalOpen,
     notifyToast,
   } = useApp();
@@ -435,6 +437,10 @@ export function HomeFeedView() {
   }, [products, filterMode]);
 
   const handleBuyNow = (product: Product) => {
+    if (!canBuy) {
+      notifyToast('Les achats sont réservés aux comptes Client.', 'error');
+      return;
+    }
     if (product.stock <= 0) {
       notifyToast('Produit en rupture de stock', 'error');
       return;
@@ -520,23 +526,25 @@ export function HomeFeedView() {
               Découvrez les collections de commerçants indépendants, discutez en direct et commandez en toute confiance.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (!firebaseUser) {
-                  setIsAuthModalOpen(true);
-                } else {
-                  setActiveTab('publier');
-                }
-              }}
-              className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-            >
-              <Store className="w-4 h-4" />
-              <span>{myShop ? 'Publier un produit' : 'Ouvrir ma boutique'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
+          {(!firebaseUser || canPublish) && (
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!firebaseUser) {
+                    setIsAuthModalOpen(true);
+                  } else {
+                    setActiveTab('publier');
+                  }
+                }}
+                className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <Store className="w-4 h-4" />
+                <span>{myShop ? 'Publier un produit' : 'Ouvrir ma boutique'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -707,8 +715,9 @@ export function HomeFeedView() {
                     imageUrl={product.imageUrl}
                     imageUrls={product.imageUrls}
                     videoUrl={product.videoUrl}
+                    audioUrl={product.audioUrl}
                     priceLabel={formatXOF(product.price)}
-                    onBuyNow={product.stock > 0 ? () => handleBuyNow(product) : undefined}
+                    onBuyNow={canBuy && product.stock > 0 ? () => handleBuyNow(product) : undefined}
                   />
                 </div>
 
@@ -788,33 +797,40 @@ export function HomeFeedView() {
                       </button>
                     </div>
 
-                    {/* Clear Primary Buy CTA + Secondary Actions */}
+                    {/* Clear Primary Buy CTA (Clients/Guests) + Message Action */}
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleBuyNow(product)}
-                        disabled={product.stock <= 0}
-                        className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <ShoppingBag className="w-4 h-4" />
-                        <span>{product.stock > 0 ? 'Acheter' : 'Épuisé'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => addToCart(product, 1)}
-                        disabled={product.stock <= 0}
-                        className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
-                      >
-                        + Panier
-                      </button>
+                      {canBuy && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleBuyNow(product)}
+                            disabled={product.stock <= 0}
+                            className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <ShoppingBag className="w-4 h-4" />
+                            <span>{product.stock > 0 ? 'Acheter' : 'Épuisé'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addToCart(product, 1)}
+                            disabled={product.stock <= 0}
+                            className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                          >
+                            + Panier
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => openChatWithMerchant(resolvedShop, product)}
                         aria-label={`Discuter avec ${product.shopName}`}
                         title="Discuter avec le vendeur"
-                        className="min-h-[42px] min-w-[42px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+                        className={`min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 text-xs font-semibold ${
+                          canBuy ? 'min-w-[42px] px-2.5 shrink-0' : 'flex-1 px-3'
+                        }`}
                       >
                         <MessageCircle className="w-4 h-4" />
+                        {!canBuy && <span>Contacter la boutique</span>}
                       </button>
                     </div>
                   </div>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Package, ShoppingBag, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Package, ShoppingBag, Volume2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { DEFAULT_PRODUCT_PLACEHOLDER, resolveMediaUrl } from '../utils/format';
 
 interface ProductMediaCarouselProps {
@@ -9,6 +9,7 @@ interface ProductMediaCarouselProps {
   imageUrl: string;
   imageUrls?: string[];
   videoUrl?: string;
+  audioUrl?: string;
   className?: string;
   compact?: boolean;
   priceLabel?: string;
@@ -21,6 +22,7 @@ export function ProductMediaCarousel({
   imageUrl,
   imageUrls,
   videoUrl,
+  audioUrl,
   className = '',
   compact = false,
   priceLabel,
@@ -211,6 +213,23 @@ export function ProductMediaCarousel({
               </div>
             )}
           </>
+        )}
+
+        {audioUrl && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute left-2 right-2 z-20 flex items-center gap-2 rounded-xl bg-black/75 backdrop-blur-sm px-2.5 py-1.5 text-white ${
+              hasMultiple && current?.kind !== 'video' ? 'bottom-9' : 'bottom-2'
+            }`}
+          >
+            <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <audio
+              src={resolveMediaUrl(audioUrl, '')}
+              controls
+              preload="metadata"
+              className="w-full h-7 accent-emerald-500"
+            />
+          </div>
         )}
       </div>
 

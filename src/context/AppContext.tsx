@@ -92,6 +92,8 @@ interface AppContextValue {
   firebaseUser: User | null;
   userProfile: UserProfile | null;
   isAdmin: boolean;
+  canPublish: boolean;
+  canBuy: boolean;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   setThemeMode: (mode: 'light' | 'dark') => void;
@@ -629,8 +631,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified]);
 
   const isMerchantOrAdmin = Boolean(
-    myOwnShop || userProfile?.role === 'merchant' || isAdminFlag,
+    isAdminFlag ||
+      userProfile?.role === 'merchant' ||
+      (myOwnShop && userProfile?.role !== 'client' && userProfile?.role !== 'courier'),
   );
+  const canBuy = !firebaseUser || userProfile?.role === 'client';
+
+  useEffect(() => {
+    if (firebaseUser && userProfile && userProfile.role !== 'client') {
+      setCartItems((prev) => (prev.length > 0 ? [] : prev));
+      setIsCartOpen(false);
+    }
+  }, [firebaseUser, userProfile]);
 
   // Sync authenticated merchant's own products only when user owns a shop or is merchant/admin
   useEffect(() => {
@@ -1145,7 +1157,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         allowedPatch.phone = cleanPhone;
         statePatch.phone = cleanPhone;
       }
-      if (patch.role !== undefined && (patch.role === 'client' || patch.role === 'merchant' || patch.role === 'courier')) {
+      if (
+        isAdminFlag &&
+        patch.role !== undefined &&
+        (patch.role === 'client' || patch.role === 'merchant' || patch.role === 'courier' || patch.role === 'admin')
+      ) {
         allowedPatch.role = patch.role;
         statePatch.role = patch.role;
       }
@@ -1197,7 +1213,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             displayName: fallbackName,
             email: clampStr(firebaseUser.email || '', 120),
             phone: statePatch.phone ?? clampStr(userProfile?.phone || pendingPhone || '', 30),
-            role: statePatch.role || 'client',
+            role: isAdminFlag ? (statePatch.role || 'admin') : 'client',
             photoUrl: statePatch.photoUrl ?? clampStr(firebaseUser.photoURL || '', 300),
             city: statePatch.city || 'Dakar',
             address: statePatch.address || '',
@@ -1217,7 +1233,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         logFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
       }
     },
-    [firebaseUser, userProfile, theme, notifyToast],
+    [firebaseUser, userProfile, isAdminFlag, theme, notifyToast],
   );
 
   const readCachedCloudFiles = useCallback((uid?: string | null): StoredMediaFile[] => {
@@ -1446,6 +1462,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addToCart = useCallback(
     (product: Product, qty = 1) => {
+      if (firebaseUser && userProfile?.role !== 'client') {
+        notifyToast('Les achats et le panier sont réservés aux comptes Client.', 'error');
+        return;
+      }
       if (product.stock <= 0) {
         notifyToast('Produit en rupture de stock', 'error');
         return;
@@ -1463,7 +1483,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       notifyToast(`${product.title} ajouté au panier`, 'success');
     },
-    [notifyToast],
+    [firebaseUser, userProfile?.role, notifyToast],
   );
 
   const updateCartQty = useCallback((productId: string, qty: number) => {
@@ -1803,6 +1823,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     firebaseUser,
     userProfile,
     isAdmin: isAdminFlag,
+    canPublish: isMerchantOrAdmin,
+    canBuy,
     theme,
     toggleTheme,
     setThemeMode,

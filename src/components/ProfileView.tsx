@@ -24,10 +24,10 @@ import {
   QrCode,
   MapPin,
 } from 'lucide-react';
-import { doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
-import type { Order, PaymentMethod, UserRole } from '../types/shopconnect';
+import type { Order, PaymentMethod, RoleChangeRequest } from '../types/shopconnect';
 import {
   clampStr,
   DEFAULT_SHOP_PLACEHOLDER,
@@ -57,6 +57,8 @@ export function ProfileView() {
     userProfile,
     myShop,
     isAdmin,
+    canPublish,
+    canBuy,
     theme,
     toggleTheme,
     setThemeMode,
@@ -81,12 +83,15 @@ export function ProfileView() {
     notifyToast,
   } = useApp();
 
-  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'admin' | 'notifications' | 'settings'>('orders');
+  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'admin' | 'upgrade' | 'notifications' | 'settings'>('orders');
+  const [roleRequests, setRoleRequests] = useState<RoleChangeRequest[]>([]);
+  const [requestShopName, setRequestShopName] = useState('');
+  const [requestMotivation, setRequestMotivation] = useState('');
+  const [submittingRoleReq, setSubmittingRoleReq] = useState(false);
   const [displayName, setDisplayName] = useState(userProfile?.displayName || firebaseUser?.displayName || '');
   const [phone, setPhone] = useState(userProfile?.phone || '');
   const [city, setCity] = useState(userProfile?.city || 'Dakar');
   const [address, setAddress] = useState(userProfile?.address || '');
-  const [role, setRole] = useState<UserRole>(userProfile?.role || 'client');
   const [disputeOrder, setDisputeOrder] = useState<Order | null>(null);
   const [disputeReason, setDisputeReason] = useState('');
   const [securityBusy, setSecurityBusy] = useState(false);
@@ -97,6 +102,9 @@ export function ProfileView() {
   const [openOrderQrIds, setOpenOrderQrIds] = useState<Record<string, boolean>>({});
   const [updatingOrderGeoId, setUpdatingOrderGeoId] = useState<string | null>(null);
   const [courierBusyOrderId, setCourierBusyOrderId] = useState<string | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [deletingNotifId, setDeletingNotifId] = useState<string | null>(null);
   const [permStates, setPermStates] = useState<{
     camera: PermissionStatusState;
     microphone: PermissionStatusState;
@@ -150,9 +158,43 @@ export function ProfileView() {
       setPhone(userProfile.phone || '');
       setCity(userProfile.city || 'Dakar');
       setAddress(userProfile.address || '');
-      setRole(userProfile.role || 'client');
     }
   }, [userProfile, firebaseUser]);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid || !firebaseUser.emailVerified || userProfile?.role !== 'client') {
+      setRoleRequests([]);
+      return;
+    }
+    const q = query(collection(db, 'roleRequests'), where('userId', '==', firebaseUser.uid));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ ...(d.data() as RoleChangeRequest), id: d.id }))
+          .sort((a, b) => {
+            const ta = (a.createdAt as { toMillis?: () => number } | null)?.toMillis?.() || 0;
+            const tb = (b.createdAt as { toMillis?: () => number } | null)?.toMillis?.() || 0;
+            return tb - ta;
+          });
+        setRoleRequests(list);
+      },
+      (err) => {
+        console.warn('Lecture demandes de rôle:', err.message);
+      },
+    );
+  }, [firebaseUser?.uid, firebaseUser?.emailVerified, userProfile?.role]);
+
+  useEffect(() => {
+    if (!userProfile) return;
+    if (subTab === 'merchant' && !canPublish) {
+      setSubTab(isAdmin ? 'admin' : userProfile.role === 'courier' ? 'courier' : 'orders');
+    } else if (subTab === 'orders' && !canBuy) {
+      setSubTab(isAdmin ? 'admin' : canPublish ? 'merchant' : userProfile.role === 'courier' ? 'courier' : 'account');
+    } else if (subTab === 'upgrade' && userProfile.role !== 'client') {
+      setSubTab(isAdmin ? 'admin' : canPublish ? 'merchant' : 'account');
+    }
+  }, [subTab, canPublish, canBuy, isAdmin, userProfile]);
 
   const rawAccountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
   useEffect(() => {
@@ -161,7 +203,7 @@ export function ProfileView() {
 
   const myPurchases = useMemo(() => {
     if (!firebaseUser) return [];
-    return orders.filter((o) => o.buyerId === firebaseUser.uid);
+    return orders.filter((o) => o.buyerId === firebaseUser.uid && !o.hiddenByBuyer);
   }, [orders, firebaseUser]);
 
   const myDeliveries = useMemo(() => {
@@ -190,6 +232,60 @@ export function ProfileView() {
     );
   }
 
+  const handleSubmitRoleRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userProfile?.role !== 'client') return;
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant d’envoyer une demande.', 'info');
+      return;
+    }
+    const cleanShop = clampStr(requestShopName, 80);
+    const cleanMotivation = clampStr(requestMotivation, 500);
+    if (cleanShop.length < 2 || cleanMotivation.length < 5) {
+      notifyToast('Indiquez le nom de votre boutique (2+ car.) et votre motivation (5+ car.).', 'error');
+      return;
+    }
+    if (roleRequests.some((r) => r.status === 'pending')) {
+      notifyToast('Vous avez déjà une demande en attente de validation.', 'info');
+      return;
+    }
+    setSubmittingRoleReq(true);
+    const reqId = sanitizeId(`rreq_${firebaseUser.uid.slice(0, 10)}_${Date.now().toString(36)}`);
+    try {
+      await setDoc(doc(db, 'roleRequests', reqId), {
+        id: reqId,
+        userId: firebaseUser.uid,
+        userName: clampStr(userProfile.displayName || firebaseUser.displayName || 'Client', 80) || 'Client',
+        userEmail: clampStr(firebaseUser.email || '', 120),
+        currentRole: 'client',
+        requestedRole: 'merchant',
+        shopName: cleanShop,
+        motivation: cleanMotivation,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setRequestShopName('');
+      setRequestMotivation('');
+      notifyToast('Votre demande pour devenir commerçant a été transmise à l’administration.', 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible d’envoyer la demande.'), 'error');
+      logFirestoreError(err, OperationType.CREATE, `roleRequests/${reqId}`);
+    } finally {
+      setSubmittingRoleReq(false);
+    }
+  };
+
+  const handleCancelRoleRequest = async (reqId: string) => {
+    try {
+      await deleteDoc(doc(db, 'roleRequests', reqId));
+      notifyToast('Demande annulée', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible d’annuler la demande.'), 'error');
+      logFirestoreError(err, OperationType.DELETE, `roleRequests/${reqId}`);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser.emailVerified) {
@@ -206,7 +302,6 @@ export function ProfileView() {
       phone,
       city: clampStr(city, 80) || 'Dakar',
       address,
-      role: isAdmin ? 'admin' : role,
       themePreference: theme,
     });
   };
@@ -225,6 +320,34 @@ export function ProfileView() {
     } catch (err) {
       notifyToast(getFriendlyErrorMessage(err, 'Impossible d’annuler cette commande.'), 'error');
       logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    }
+  };
+
+  const handleDeleteDeliveredOrder = async (order: Order) => {
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail pour gérer vos commandes.', 'info');
+      setConfirmDeleteOrderId(null);
+      return;
+    }
+    if (order.orderStatus !== 'delivered' && order.orderStatus !== 'refunded') return;
+    setDeletingOrderId(order.id);
+    try {
+      await updateDoc(doc(db, 'orders', order.id), {
+        hiddenByBuyer: true,
+        updatedAt: serverTimestamp(),
+      });
+      setConfirmDeleteOrderId(null);
+      notifyToast(
+        order.orderStatus === 'refunded'
+          ? 'Commande remboursée supprimée de votre liste'
+          : 'Commande reçue supprimée de votre liste',
+        'info',
+      );
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de supprimer cette commande.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    } finally {
+      setDeletingOrderId(null);
     }
   };
 
@@ -275,14 +398,32 @@ export function ProfileView() {
         // ignore read sync error
       }
     }
-    if (
+    if (linkTab === 'publier') {
+      setActiveTab(canPublish ? 'publier' : 'profil');
+    } else if (
       linkTab === 'accueil' ||
       linkTab === 'recherche' ||
-      linkTab === 'publier' ||
       linkTab === 'messages' ||
       linkTab === 'profil'
     ) {
       setActiveTab(linkTab);
+    }
+  };
+
+  const handleDeleteNotification = async (id: string) => {
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de supprimer une notification.', 'info');
+      return;
+    }
+    setDeletingNotifId(id);
+    try {
+      await deleteDoc(doc(db, 'notifications', id));
+      notifyToast('Notification supprimée', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de supprimer la notification.'), 'error');
+      logFirestoreError(err, OperationType.DELETE, `notifications/${id}`);
+    } finally {
+      setDeletingNotifId(null);
     }
   };
 
@@ -426,18 +567,34 @@ export function ProfileView() {
 
       {/* Sub-Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        <button
-          type="button"
-          onClick={() => setSubTab('orders')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-            subTab === 'orders'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-          }`}
-        >
-          <ShoppingBag className="w-4 h-4" />
-          Mes commandes ({myPurchases.length})
-        </button>
+        {canBuy && (
+          <button
+            type="button"
+            onClick={() => setSubTab('orders')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              subTab === 'orders'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <ShoppingBag className="w-4 h-4" />
+            Mes commandes ({myPurchases.length})
+          </button>
+        )}
+        {userProfile?.role === 'client' && (
+          <button
+            type="button"
+            onClick={() => setSubTab('upgrade')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              subTab === 'upgrade'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <Store className="w-4 h-4" />
+            Devenir commerçant
+          </button>
+        )}
         {(userProfile?.role === 'courier' || myDeliveries.length > 0) && (
           <button
             type="button"
@@ -452,18 +609,20 @@ export function ProfileView() {
             Mes livraisons ({myDeliveries.length})
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => setSubTab('merchant')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-            subTab === 'merchant'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-          }`}
-        >
-          <Store className="w-4 h-4" />
-          Tableau de bord Commerçant
-        </button>
+        {canPublish && (
+          <button
+            type="button"
+            onClick={() => setSubTab('merchant')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              subTab === 'merchant'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <Store className="w-4 h-4" />
+            Tableau de bord Commerçant
+          </button>
+        )}
         {isAdmin && (
           <button
             type="button"
@@ -517,7 +676,7 @@ export function ProfileView() {
       </div>
 
       {/* Tab Contents */}
-      {subTab === 'orders' && (
+      {subTab === 'orders' && canBuy && (
         <div className="space-y-4">
           <ClientLocationQrCard
             title="QR Code de localisation client"
@@ -661,6 +820,37 @@ export function ProfileView() {
                           <AlertCircle className="w-3.5 h-3.5" />
                           Retour / Réclamation
                         </button>
+                      )}
+                      {(order.orderStatus === 'delivered' || order.orderStatus === 'refunded') && (
+                        confirmDeleteOrderId === order.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingOrderId === order.id}
+                              onClick={() => void handleDeleteDeliveredOrder(order)}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
+                            >
+                              {deletingOrderId === order.id ? 'Suppression...' : 'Confirmer'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingOrderId === order.id}
+                              onClick={() => setConfirmDeleteOrderId(null)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-60"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteOrderId(order.id)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-900 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Supprimer
+                          </button>
+                        )
                       )}
                     </div>
                   </div>
@@ -931,8 +1121,113 @@ export function ProfileView() {
         </div>
       )}
 
-      {subTab === 'merchant' && <MerchantDashboard />}
+      {subTab === 'merchant' && canPublish && <MerchantDashboard />}
       {subTab === 'admin' && isAdmin && <AdminDashboard />}
+
+      {subTab === 'upgrade' && userProfile?.role === 'client' && (
+        <div className="max-w-2xl space-y-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <Store className="w-5 h-5 text-emerald-600" />
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Demande de passage au compte Commerçant
+              </h3>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Le rôle d’un compte est strictement verrouillé. Pour ouvrir une boutique et publier des produits, envoyez une demande à l’administration. Une fois acceptée, votre compte deviendra un compte Commerçant.
+            </p>
+            {roleRequests.some((r) => r.status === 'pending') ? (
+              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
+                Une demande est déjà en attente de validation par l’administrateur.
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitRoleRequest} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Nom de votre future boutique
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={requestShopName}
+                    onChange={(e) => setRequestShopName(e.target.value)}
+                    placeholder="Ex : Atelier Ndar Style"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Présentez votre activité (motivation)
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    minLength={5}
+                    maxLength={500}
+                    value={requestMotivation}
+                    onChange={(e) => setRequestMotivation(e.target.value)}
+                    placeholder="Type de produits que vous souhaitez vendre, ville, expérience..."
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submittingRoleReq}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-60"
+                >
+                  {submittingRoleReq ? 'Envoi en cours...' : 'Envoyer ma demande'}
+                </button>
+              </form>
+            )}
+          </div>
+
+          {roleRequests.length > 0 && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800">
+              {roleRequests.map((req) => (
+                <div key={req.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {req.shopName}
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold uppercase ${
+                          req.status === 'approved'
+                            ? 'text-emerald-600'
+                            : req.status === 'rejected'
+                              ? 'text-rose-600'
+                              : 'text-amber-600'
+                        }`}
+                      >
+                        {req.status === 'approved'
+                          ? 'Acceptée'
+                          : req.status === 'rejected'
+                            ? 'Refusée'
+                            : 'En attente'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 break-words">{req.motivation}</p>
+                    {req.adminNote && (
+                      <p className="text-[11px] text-slate-500 italic">Note admin : {req.adminNote}</p>
+                    )}
+                  </div>
+                  {req.status === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelRoleRequest(req.id)}
+                      className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold shrink-0"
+                    >
+                      Annuler
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {subTab === 'notifications' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800">
@@ -940,20 +1235,34 @@ export function ProfileView() {
             <div className="p-8 text-center text-sm text-slate-500">Aucune notification pour le moment.</div>
           ) : (
             notifications.map((n) => (
-              <button
+              <div
                 key={n.id}
-                type="button"
-                onClick={() => markNotifRead(n.id, n.linkTab)}
-                className={`w-full text-left p-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                className={`flex items-start gap-2 p-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
                   n.read ? 'opacity-70' : 'bg-emerald-50/40 dark:bg-emerald-950/20'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{n.title}</p>
-                  <span className="text-[11px] text-slate-400 shrink-0">{formatRelativeDate(n.createdAt)}</span>
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => markNotifRead(n.id, n.linkTab)}
+                  className="flex-1 min-w-0 text-left"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{n.title}</p>
+                    <span className="text-[11px] text-slate-400 shrink-0">{formatRelativeDate(n.createdAt)}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingNotifId === n.id}
+                  onClick={() => void handleDeleteNotification(n.id)}
+                  aria-label="Supprimer la notification"
+                  title="Supprimer cette notification"
+                  className="p-2 -m-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors shrink-0 disabled:opacity-50"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             ))
           )}
         </div>
@@ -1056,16 +1365,18 @@ export function ProfileView() {
             </div>
             <div>
               <label className="block text-xs text-slate-500 mb-1">Type de compte</label>
-              <select
-                value={role}
-                disabled={isAdmin}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-              >
-                <option value="client">Client</option>
-                <option value="merchant">Commerçant</option>
-                <option value="courier">Livreur</option>
-              </select>
+              <div className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium">
+                {isAdmin
+                  ? 'Administrateur'
+                  : userProfile?.role === 'merchant'
+                    ? 'Commerçant'
+                    : userProfile?.role === 'courier'
+                      ? 'Livreur'
+                      : 'Client'}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Le type de compte est verrouillé après l’inscription.
+              </p>
             </div>
           </div>
           <div>
@@ -1496,7 +1807,7 @@ export function ProfileView() {
                   Exporter mes données
                 </button>
 
-                {cartItems.length > 0 && (
+                {canBuy && cartItems.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {

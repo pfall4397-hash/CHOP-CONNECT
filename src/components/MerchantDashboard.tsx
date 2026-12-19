@@ -37,6 +37,7 @@ export function MerchantDashboard() {
     loadingMoreOrders,
     loadMoreOrders,
     firebaseUser,
+    canPublish,
     commissionRate,
     notifyToast,
     setActiveTab,
@@ -104,6 +105,19 @@ export function MerchantDashboard() {
   }, [myOrders]);
 
   if (!myShop) {
+    if (!canPublish) {
+      return (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-3">
+          <Store className="w-10 h-10 text-slate-400 mx-auto" />
+          <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+            Accès réservé aux comptes Commerçant
+          </h3>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Les comptes Client et Livreur ne peuvent pas créer de boutique ni publier d’articles.
+          </p>
+        </div>
+      );
+    }
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
         <Store className="w-10 h-10 text-emerald-600 mx-auto" />
