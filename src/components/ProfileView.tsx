@@ -3,7 +3,6 @@ import {
   User as UserIcon,
   ShoppingBag,
   Store,
-  ShieldCheck,
   Bell,
   LogOut,
   Sun,
@@ -41,7 +40,6 @@ import {
   sanitizeId,
 } from '../utils/format';
 import { MerchantDashboard } from './MerchantDashboard';
-import { AdminDashboard } from './AdminDashboard';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
 import type { GeoCoords } from './ClientLocationQrCard';
 import {
@@ -83,7 +81,7 @@ export function ProfileView() {
     notifyToast,
   } = useApp();
 
-  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'admin' | 'upgrade' | 'notifications' | 'settings'>('orders');
+  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'upgrade' | 'notifications' | 'settings'>('orders');
   const [roleRequests, setRoleRequests] = useState<RoleChangeRequest[]>([]);
   const [requestShopName, setRequestShopName] = useState('');
   const [requestMotivation, setRequestMotivation] = useState('');
@@ -188,13 +186,13 @@ export function ProfileView() {
   useEffect(() => {
     if (!userProfile) return;
     if (subTab === 'merchant' && !canPublish) {
-      setSubTab(isAdmin ? 'admin' : userProfile.role === 'courier' ? 'courier' : 'orders');
+      setSubTab(userProfile.role === 'courier' ? 'courier' : canBuy ? 'orders' : 'account');
     } else if (subTab === 'orders' && !canBuy) {
-      setSubTab(isAdmin ? 'admin' : canPublish ? 'merchant' : userProfile.role === 'courier' ? 'courier' : 'account');
+      setSubTab(canPublish ? 'merchant' : userProfile.role === 'courier' ? 'courier' : 'account');
     } else if (subTab === 'upgrade' && userProfile.role !== 'client') {
-      setSubTab(isAdmin ? 'admin' : canPublish ? 'merchant' : 'account');
+      setSubTab(canPublish ? 'merchant' : 'account');
     }
-  }, [subTab, canPublish, canBuy, isAdmin, userProfile]);
+  }, [subTab, canPublish, canBuy, userProfile]);
 
   const rawAccountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
   useEffect(() => {
@@ -621,20 +619,6 @@ export function ProfileView() {
           >
             <Store className="w-4 h-4" />
             Tableau de bord Commerçant
-          </button>
-        )}
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setSubTab('admin')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-              subTab === 'admin'
-                ? 'bg-emerald-600 text-white'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" />
-            Administration
           </button>
         )}
         <button
@@ -1122,7 +1106,6 @@ export function ProfileView() {
       )}
 
       {subTab === 'merchant' && canPublish && <MerchantDashboard />}
-      {subTab === 'admin' && isAdmin && <AdminDashboard />}
 
       {subTab === 'upgrade' && userProfile?.role === 'client' && (
         <div className="max-w-2xl space-y-5">

@@ -331,7 +331,6 @@ async function tryUploadToFreeCloudServer(
             apikey: supaKey,
             Authorization: `Bearer ${supaKey}`,
             'Content-Type': baseMime || 'application/octet-stream',
-            'x-upsert': 'true',
           },
           body: buffer,
         },

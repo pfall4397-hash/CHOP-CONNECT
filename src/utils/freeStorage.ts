@@ -79,7 +79,7 @@ export async function uploadToFreeCloudStorage(
   const hasValidSupabaseUrl = /^https?:\/\/[^/\s]+/i.test(SUPABASE_URL);
   if (hasValidSupabaseUrl && SUPABASE_ANON_KEY) {
     const ownerFolder = (userId || 'public').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
-    const objectName = `${Date.now()}_${safeName}`;
+    const objectName = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${safeName}`;
     const objectPath = `${ownerFolder}/${objectName}`;
 
     const candidateBuckets =
@@ -96,7 +96,6 @@ export async function uploadToFreeCloudStorage(
             apikey: SUPABASE_ANON_KEY,
             Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
             'Content-Type': baseContentType,
-            'x-upsert': 'true',
           },
           body: file,
         });
@@ -122,7 +121,7 @@ export async function uploadToFreeCloudStorage(
       };
       const detail = (errData.message || errData.error || '').trim();
       if (detail.toLowerCase().includes('row-level security')) {
-        lastCloudError = `Accès refusé par Supabase sur le bucket « ${bucketName} » : créez une politique Storage INSERT publique (ou activez le bucket public « ${bucketName} »).`;
+        lastCloudError = `Accès refusé par Supabase sur le bucket « ${bucketName} » (${detail}) : vérifiez les politiques Storage INSERT/SELECT/UPDATE pour le rôle public/anon sur storage.objects.`;
       } else if (detail.toLowerCase().includes('bucket') || resp.status === 404) {
         lastCloudError = `Bucket Supabase « ${bucketName} » introuvable : créez le bucket public « shopconnect-media » dans Supabase → Storage.`;
       } else {
