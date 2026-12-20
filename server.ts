@@ -1687,6 +1687,29 @@ app.post('/api/subscriptions/wave/verify', async (req: Request, res: Response) =
 // ADMIN SUBSCRIPTION MANAGEMENT API
 // ============================================================
 
+app.get('/api/admin/firestore-check', async (req: Request, res: Response) => {
+  const ctx = await requireAdminCaller(req, res);
+  if (!ctx) return;
+
+  const diagnosticRef = ctx.db.collection('system_diagnostics').doc();
+  let success = false;
+  try {
+    await diagnosticRef.create({ diagnostic: true });
+    const diagnosticSnap = await diagnosticRef.get();
+    success = diagnosticSnap.exists;
+  } catch {
+    success = false;
+  } finally {
+    try {
+      await diagnosticRef.delete();
+    } catch {
+      success = false;
+    }
+  }
+
+  res.status(success ? 200 : 500).json({ success });
+});
+
 app.get('/api/admin/subscriptions', async (req: Request, res: Response) => {
   const ctx = await requireAdminCaller(req, res);
   if (!ctx) return;
