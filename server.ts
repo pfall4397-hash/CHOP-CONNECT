@@ -6,7 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import type { Request, Response } from 'express';
 import multer from 'multer';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import type { DocumentData, Firestore } from 'firebase-admin/firestore';
@@ -277,8 +277,17 @@ const FIREBASE_PROJECT_ID =
 const FIRESTORE_DATABASE_ID =
   (process.env.FIRESTORE_DATABASE_ID || '').trim() || appletConfig.databaseId || '(default)';
 
+const serviceAccountPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+
 const firebaseAdminApp = FIREBASE_PROJECT_ID
-  ? (getApps().length ? getApp() : initializeApp({ projectId: FIREBASE_PROJECT_ID }))
+  ? (getApps().length
+      ? getApp()
+      : initializeApp({
+          projectId: FIREBASE_PROJECT_ID,
+          credential: serviceAccountPath
+            ? cert(JSON.parse(fs.readFileSync(serviceAccountPath, 'utf8')))
+            : undefined,
+        }))
   : null;
 
 const adminDb: Firestore | null = firebaseAdminApp
