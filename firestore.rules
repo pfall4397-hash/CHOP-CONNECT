@@ -40,6 +40,18 @@ service cloud.firestore {
     function isMerchantRole() {
       return isSignedIn() && userRole() == 'merchant';
     }
+    function hasMerchantEntitlement(uid) {
+      return exists(/databases/$(database)/documents/merchantSubscriptions/$(uid)) && (
+        (
+          get(/databases/$(database)/documents/merchantSubscriptions/$(uid)).data.status == 'active'
+          && get(/databases/$(database)/documents/merchantSubscriptions/$(uid)).data.expiresAt > request.time
+        ) ||
+        (
+          get(/databases/$(database)/documents/merchantSubscriptions/$(uid)).data.trialStatus == 'active'
+          && get(/databases/$(database)/documents/merchantSubscriptions/$(uid)).data.trialEndAt > request.time
+        )
+      );
+    }
 
     // 3. Entity Validation Blueprints (No existing() or diff() inside!)
     function isValidUser(data) {
@@ -301,8 +313,9 @@ service cloud.firestore {
 
     function isValidPlatformSettings(data) {
       return data.keys().hasAll(['commissionRate', 'updatedAt'])
-        && data.keys().hasOnly(['commissionRate', 'seeded', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['commissionRate', 'subscriptionAmountXof', 'seeded', 'updatedBy', 'updatedAt'])
         && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 0.30
+        && (!('subscriptionAmountXof' in data) || (data.subscriptionAmountXof is number && data.subscriptionAmountXof >= 100 && data.subscriptionAmountXof <= 1000000))
         && (!('seeded' in data) || data.seeded is bool)
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
         && data.updatedAt is timestamp;
@@ -331,6 +344,90 @@ service cloud.firestore {
         && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidMerchantSubscription(data) {
+      return data.keys().hasAll([
+          'merchantId', 'status', 'amount', 'currency', 'durationDays',
+          'trialStatus', 'trialDurationDays', 'hasUsedTrial', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'merchantId', 'status', 'amount', 'currency', 'durationDays',
+          'startAt', 'expiresAt', 'nextPaymentAt', 'lastPaymentId',
+          'trialStatus', 'trialDurationDays', 'trialStartAt', 'trialEndAt',
+          'hasUsedTrial', 'sentReminders', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.merchantId)
+        && data.status in ['pending', 'active', 'expired', 'suspended']
+        && data.amount is number && data.amount >= 100 && data.amount <= 1000000
+        && data.currency == 'XOF'
+        && data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 365
+        && (!('startAt' in data) || data.startAt == null || data.startAt is timestamp)
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
+        && (!('nextPaymentAt' in data) || data.nextPaymentAt == null || data.nextPaymentAt is timestamp)
+        && (!('lastPaymentId' in data) || data.lastPaymentId == null || (data.lastPaymentId is string && data.lastPaymentId.size() <= 128))
+        && data.trialStatus in ['active', 'expired', 'converted', 'none']
+        && data.trialDurationDays is number && data.trialDurationDays >= 0 && data.trialDurationDays <= 30
+        && (!('trialStartAt' in data) || data.trialStartAt == null || data.trialStartAt is timestamp)
+        && (!('trialEndAt' in data) || data.trialEndAt == null || data.trialEndAt is timestamp)
+        && data.hasUsedTrial is bool
+        && (!('sentReminders' in data) || (data.sentReminders is list && data.sentReminders.size() <= 40 && (data.sentReminders.size() == 0 || data.sentReminders[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscriptionPayment(data) {
+      return data.keys().hasAll([
+          'id', 'merchantId', 'amount', 'currency', 'provider',
+          'clientReference', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'merchantId', 'amount', 'currency', 'provider',
+          'waveSessionId', 'transactionId', 'clientReference',
+          'status', 'paidAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.merchantId)
+        && data.amount is number && data.amount >= 100 && data.amount <= 1000000
+        && data.currency == 'XOF'
+        && data.provider == 'wave'
+        && (!('waveSessionId' in data) || data.waveSessionId == null || (data.waveSessionId is string && data.waveSessionId.size() <= 128))
+        && (!('transactionId' in data) || data.transactionId == null || (data.transactionId is string && data.transactionId.size() <= 128))
+        && data.clientReference is string && data.clientReference.size() >= 1 && data.clientReference.size() <= 128
+        && data.status in ['pending', 'succeeded', 'failed', 'cancelled']
+        && (!('paidAt' in data) || data.paidAt == null || data.paidAt is timestamp)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
+    }
+
+    function isValidMerchantTrial(data) {
+      return data.keys().hasAll(['identityHash', 'merchantId', 'hasUsedTrial', 'createdAt'])
+        && data.keys().hasOnly(['identityHash', 'merchantId', 'trialStartAt', 'trialEndAt', 'hasUsedTrial', 'createdAt'])
+        && isValidId(data.identityHash)
+        && isValidId(data.merchantId)
+        && (!('trialStartAt' in data) || data.trialStartAt is timestamp)
+        && (!('trialEndAt' in data) || data.trialEndAt is timestamp)
+        && data.hasUsedTrial == true
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSubscriptionAuditLog(data) {
+      return data.keys().hasAll(['id', 'merchantId', 'adminId', 'action', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'merchantId', 'adminId', 'adminEmail', 'action',
+          'note', 'previousStatus', 'nextStatus', 'previousPriceXof', 'nextPriceXof', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.merchantId)
+        && isValidId(data.adminId)
+        && (!('adminEmail' in data) || (data.adminEmail is string && data.adminEmail.size() <= 120))
+        && data.action in ['activate', 'suspend', 'extend_30d', 'price_change']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && (!('previousStatus' in data) || (data.previousStatus is string && data.previousStatus.size() <= 40))
+        && (!('nextStatus' in data) || (data.nextStatus is string && data.nextStatus.size() <= 40))
+        && (!('previousPriceXof' in data) || (data.previousPriceXof is number && data.previousPriceXof >= 0))
+        && (!('nextPriceXof' in data) || (data.nextPriceXof is number && data.nextPriceXof >= 0))
+        && data.createdAt is timestamp;
     }
 
     // 4. Collection Rules
@@ -390,7 +487,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          isMerchantRole()
+          (isMerchantRole() && hasMerchantEntitlement(request.auth.uid))
         );
       allow update: if isSignedIn()
         && isValidId(shopId)
@@ -404,6 +501,7 @@ service cloud.firestore {
           (
             existing().ownerId == request.auth.uid
             && isMerchantRole()
+            && hasMerchantEntitlement(request.auth.uid)
             && incoming().isVerified == existing().isVerified
             && incoming().followersCount == existing().followersCount
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -474,7 +572,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid
         && (
           isAdmin() ||
-          isMerchantRole()
+          (isMerchantRole() && hasMerchantEntitlement(request.auth.uid))
         );
       allow update: if isSignedIn()
         && isValidId(productId)
@@ -489,6 +587,7 @@ service cloud.firestore {
           (
             existing().ownerId == request.auth.uid
             && isMerchantRole()
+            && hasMerchantEntitlement(request.auth.uid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'price', 'stock', 'category',
               'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl', 'status', 'shopName', 'updatedAt'
@@ -625,6 +724,8 @@ service cloud.firestore {
           (
             exists(/databases/$(database)/documents/shops/$(incoming().shopId))
             && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == incoming().shopOwnerId
+            && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.isActive == true
+            && hasMerchantEntitlement(incoming().shopOwnerId)
           ) ||
           incoming().shopId in ['shop_teranga_wax', 'shop_almadies_tech', 'shop_niayes_botanica', 'shop_goree_artisanat']
         );
@@ -912,6 +1013,119 @@ service cloud.firestore {
         && incoming().status in ['approved', 'rejected']
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedBy', 'updatedAt']);
       allow delete: if isValidId(requestId) && isSignedIn() && (isAdmin() || (existing().userId == request.auth.uid && existing().status == 'pending'));
+    }
+
+    // Merchant Subscriptions & 7-day Trial
+    // - Verified merchant may create their 7-day free trial EXACTLY ONCE (locked by request.time & atomic merchantTrials sentinel).
+    // - Merchant can NEVER set status='active', extend expiry, change amount, update, or delete their subscription.
+    // - Verified Admin can create/update subscriptions (confirm payment, extend +30d, suspend).
+    match /merchantSubscriptions/{merchantId} {
+      allow get: if isValidId(merchantId) && (isOwner(merchantId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(merchantId)
+        && isValidMerchantSubscription(incoming())
+        && incoming().merchantId == merchantId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(merchantId)
+            && isMerchantRole()
+            && incoming().status == 'pending'
+            && incoming().amount == (
+              exists(/databases/$(database)/documents/platformSettings/global)
+              && 'subscriptionAmountXof' in get(/databases/$(database)/documents/platformSettings/global).data
+                ? get(/databases/$(database)/documents/platformSettings/global).data.subscriptionAmountXof
+                : 5000
+            )
+            && incoming().durationDays == 30
+            && (!('startAt' in incoming()) || incoming().startAt == null)
+            && (!('expiresAt' in incoming()) || incoming().expiresAt == null)
+            && (!('lastPaymentId' in incoming()) || incoming().lastPaymentId == null)
+            && incoming().trialStatus == 'active'
+            && incoming().trialDurationDays == 7
+            && incoming().hasUsedTrial == true
+            && incoming().trialStartAt == request.time
+            && incoming().trialEndAt is timestamp
+            && incoming().trialEndAt >= request.time + duration.value(6, 'd') + duration.value(20, 'h')
+            && incoming().trialEndAt <= request.time + duration.value(7, 'd') + duration.value(1, 'h')
+            && (!('nextPaymentAt' in incoming()) || incoming().nextPaymentAt == incoming().trialEndAt)
+            && (!('sentReminders' in incoming()) || incoming().sentReminders.size() == 0)
+            && !exists(/databases/$(database)/documents/merchantTrials/$(merchantId))
+            && existsAfter(/databases/$(database)/documents/merchantTrials/$(merchantId))
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(merchantId)
+        && isAdmin()
+        && isValidMerchantSubscription(incoming())
+        && incoming().merchantId == existing().merchantId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Subscription Payments (Wave Business history — Admin writes only; merchants can only read their own)
+    match /subscriptionPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (existing().merchantId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().merchantId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(paymentId)
+        && isAdmin()
+        && isValidSubscriptionPayment(incoming())
+        && incoming().id == paymentId
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(paymentId)
+        && isAdmin()
+        && isValidSubscriptionPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().merchantId == existing().merchantId
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if false;
+    }
+
+    // Anti-reset 7-day Trial Identity Registry (Write-once per merchant UID via atomic batch)
+    match /merchantTrials/{identityHash} {
+      allow read: if false;
+      allow create: if isSignedIn()
+        && isValidId(identityHash)
+        && isValidMerchantTrial(incoming())
+        && (
+          isAdmin() ||
+          (
+            identityHash == request.auth.uid
+            && isMerchantRole()
+            && incoming().identityHash == request.auth.uid
+            && incoming().merchantId == request.auth.uid
+            && incoming().createdAt == request.time
+            && (!('trialStartAt' in incoming()) || incoming().trialStartAt == request.time)
+            && (!('trialEndAt' in incoming()) || (
+              incoming().trialEndAt >= request.time + duration.value(6, 'd') + duration.value(20, 'h')
+              && incoming().trialEndAt <= request.time + duration.value(7, 'd') + duration.value(1, 'h')
+            ))
+            && !exists(/databases/$(database)/documents/merchantSubscriptions/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/merchantSubscriptions/$(request.auth.uid))
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // Immutable Admin Subscription Audit Logs (Admin read + append-only)
+    match /subscriptionAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isAdmin()
+        && isValidSubscriptionAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().adminId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

@@ -252,6 +252,7 @@
       "type": "object",
       "properties": {
         "commissionRate": { "type": "number" },
+        "subscriptionAmountXof": { "type": "number" },
         "seeded": { "type": "boolean" },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -289,6 +290,79 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "userName", "currentRole", "requestedRole", "shopName", "motivation", "status", "createdAt", "updatedAt"]
+    },
+    "MerchantSubscription": {
+      "title": "MerchantSubscription",
+      "description": "Abonnement mensuel Wave Business et période d'essai de 7 jours d'un commerçant (création unique de l'essai par le commerçant, mises à jour et activations réservées à l'administrateur).",
+      "type": "object",
+      "properties": {
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "active", "expired", "suspended"] },
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "enum": ["XOF"] },
+        "durationDays": { "type": "number", "minimum": 1 },
+        "startAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "nextPaymentAt": { "type": "string", "format": "date-time" },
+        "lastPaymentId": { "type": "string", "maxLength": 128 },
+        "trialStatus": { "type": "string", "enum": ["active", "expired", "converted", "none"] },
+        "trialDurationDays": { "type": "number", "minimum": 0 },
+        "trialStartAt": { "type": "string", "format": "date-time" },
+        "trialEndAt": { "type": "string", "format": "date-time" },
+        "hasUsedTrial": { "type": "boolean" },
+        "sentReminders": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["merchantId", "status", "amount", "currency", "durationDays", "createdAt", "updatedAt"]
+    },
+    "SubscriptionPayment": {
+      "title": "SubscriptionPayment",
+      "description": "Paiement d'abonnement commerçant Wave Business (lecture propriétaire/admin, écritures administrateur ou serveur uniquement).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "enum": ["XOF"] },
+        "provider": { "type": "string", "enum": ["wave"] },
+        "waveSessionId": { "type": "string", "maxLength": 128 },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "clientReference": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "succeeded", "failed", "cancelled"] },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "merchantId", "amount", "currency", "provider", "clientReference", "status", "createdAt"]
+    },
+    "MerchantTrial": {
+      "title": "MerchantTrial",
+      "description": "Registre immuable anti-réinitialisation des essais gratuits de 7 jours (écriture unique atomique à la création de l'essai).",
+      "type": "object",
+      "properties": {
+        "identityHash": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "merchantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trialStartAt": { "type": "string", "format": "date-time" },
+        "trialEndAt": { "type": "string", "format": "date-time" },
+        "hasUsedTrial": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["identityHash", "merchantId", "hasUsedTrial", "createdAt"]
+    },
+    "SubscriptionAuditLog": {
+      "title": "SubscriptionAuditLog",
+      "description": "Journal immuable des actions administrateur sur les abonnements et tarifs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "merchantId": { "type": "string", "maxLength": 128 },
+        "adminId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "enum": ["activate", "suspend", "extend_30d", "price_change"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "merchantId", "adminId", "action", "createdAt"]
     }
   },
   "firestore": {
@@ -351,6 +425,22 @@
     "/roleRequests/{requestId}": {
       "schema": { "$ref": "#/entities/RoleChangeRequest" },
       "description": "Demandes de changement de rôle Client vers Commerçant soumises à l'administration."
+    },
+    "/merchantSubscriptions/{merchantId}": {
+      "schema": { "$ref": "#/entities/MerchantSubscription" },
+      "description": "Abonnement mensuel Wave Business et essai gratuit de 7 jours (création unique de l'essai par le commerçant, modifications réservées à l'administrateur)."
+    },
+    "/subscriptionPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPayment" },
+      "description": "Historique des paiements d'abonnement Wave Business."
+    },
+    "/merchantTrials/{identityHash}": {
+      "schema": { "$ref": "#/entities/MerchantTrial" },
+      "description": "Registre anti-réinitialisation des essais gratuits de 7 jours."
+    },
+    "/subscriptionAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SubscriptionAuditLog" },
+      "description": "Journal immuable d'administration des abonnements et tarifs."
     }
   }
 }

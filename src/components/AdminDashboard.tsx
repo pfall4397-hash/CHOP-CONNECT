@@ -50,6 +50,8 @@ import {
   sanitizeId,
 } from '../utils/format';
 
+import { AdminSubscriptionsPanel } from './AdminSubscriptionsPanel';
+
 const ROLE_LABELS: Record<string, string> = {
   admin: 'Administrateur',
   merchant: 'Commerçant',
@@ -57,8 +59,8 @@ const ROLE_LABELS: Record<string, string> = {
   client: 'Client',
 };
 
-type AdminSection = 'overview' | 'shops' | 'users' | 'roleRequests' | 'products' | 'orders' | 'reports';
-type PaginatedCollection = Exclude<AdminSection, 'overview'>;
+type AdminSection = 'overview' | 'subscriptions' | 'shops' | 'users' | 'roleRequests' | 'products' | 'orders' | 'reports';
+type PaginatedCollection = Exclude<AdminSection, 'overview' | 'subscriptions'>;
 
 const ADMIN_PAGE_SIZE = 20;
 
@@ -257,7 +259,8 @@ export function AdminDashboard() {
   const loadAdminData = useCallback(async () => {
     if (!isAdmin) return;
     loadedSectionsRef.current.clear();
-    const activeCol: PaginatedCollection = section === 'overview' ? 'orders' : section;
+    const activeCol: PaginatedCollection =
+      section === 'overview' || section === 'subscriptions' ? 'orders' : section;
     await Promise.all([loadCounts(), fetchCollectionPage(activeCol, false)]);
   }, [isAdmin, section, loadCounts, fetchCollectionPage]);
 
@@ -267,7 +270,7 @@ export function AdminDashboard() {
   }, [isAdmin, loadCounts]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!isAdmin || section === 'subscriptions') return;
     const targetCol: PaginatedCollection = section === 'overview' ? 'orders' : section;
     if (!loadedSectionsRef.current.has(targetCol)) {
       void fetchCollectionPage(targetCol, false);
@@ -535,6 +538,7 @@ export function AdminDashboard() {
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {[
           { id: 'overview', label: 'Statistiques & Commissions' },
+          { id: 'subscriptions', label: 'Gestion des abonnements' },
           { id: 'roleRequests', label: `Demandes Commerçant (${counts.roleRequests})` },
           { id: 'shops', label: `Boutiques (${counts.shops})` },
           { id: 'users', label: `Utilisateurs (${counts.users})` },
@@ -556,6 +560,8 @@ export function AdminDashboard() {
           </button>
         ))}
       </div>
+
+      {section === 'subscriptions' && <AdminSubscriptionsPanel />}
 
       {section === 'overview' && (
         <div className="space-y-6">

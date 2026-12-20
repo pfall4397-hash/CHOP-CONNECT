@@ -16,6 +16,9 @@ import {
   Upload,
   Link2,
   Mic,
+  CreditCard,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -41,6 +44,7 @@ export function PublishView() {
   const {
     firebaseUser,
     userProfile,
+    isAdmin,
     canPublish,
     myShop,
     products,
@@ -49,8 +53,24 @@ export function PublishView() {
     uploadMediaFile,
     storedFiles,
     deleteStoredFile,
+    merchantSubscription,
+    merchantSubscriptionLoading,
+    merchantSubscriptionError,
+    refreshMerchantSubscription,
+    openSubscriptionTab,
     notifyToast,
   } = useApp();
+
+  const isSubscriptionBlocked =
+    userProfile?.role === 'merchant' &&
+    !isAdmin &&
+    Boolean(merchantSubscription?.access) &&
+    merchantSubscription?.access?.allowed === false;
+
+  const isSubscriptionUnavailable =
+    userProfile?.role === 'merchant' &&
+    !isAdmin &&
+    !merchantSubscription?.access;
 
   // Shop Creation State
   const accountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
@@ -402,8 +422,21 @@ export function PublishView() {
       notifyToast('La création de boutique est réservée aux comptes Commerçant.', 'error');
       return;
     }
+    if (isSubscriptionBlocked) {
+      notifyToast('Votre essai ou abonnement est expiré. Activez votre abonnement pour créer votre boutique.', 'error');
+      openSubscriptionTab();
+      return;
+    }
     if (!firebaseUser.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de créer votre boutique.', 'info');
+      return;
+    }
+    if (isSubscriptionUnavailable) {
+      notifyToast(
+        merchantSubscriptionError ||
+          'Votre essai gratuit de 7 jours n’a pas encore pu être initialisé par le serveur. Vérifiez les autorisations serveur Firestore ou réessayez.',
+        'error',
+      );
       return;
     }
     const cleanName = clampStr(shopName, 80);
@@ -435,7 +468,16 @@ export function PublishView() {
       });
       notifyToast('Votre boutique indépendante est créée !', 'success');
     } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Impossible de créer la boutique.'), 'error');
+      const rawMsg = err instanceof Error ? err.message : String(err || '');
+      const isPermDenied = rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions');
+      if (isPermDenied && userProfile?.role === 'merchant' && !isAdmin) {
+        notifyToast(
+          'Création refusée par Firestore : votre abonnement ou essai gratuit de 7 jours n’est pas actif sur le serveur (merchantSubscriptions).',
+          'error',
+        );
+      } else {
+        notifyToast(getFriendlyErrorMessage(err, 'Impossible de créer la boutique.'), 'error');
+      }
       logFirestoreError(err, OperationType.CREATE, `shops/${shopId}`);
     } finally {
       setCreatingShop(false);
@@ -458,6 +500,11 @@ export function PublishView() {
     e.preventDefault();
     if (!firebaseUser || !myShop || !canPublish) {
       notifyToast('La publication de produits est réservée aux comptes Commerçant.', 'error');
+      return;
+    }
+    if (isSubscriptionBlocked) {
+      notifyToast('Votre essai ou abonnement est expiré. Renouvelez pour publier ou modifier vos produits.', 'error');
+      openSubscriptionTab();
       return;
     }
     if (!firebaseUser.emailVerified) {
@@ -636,6 +683,43 @@ export function PublishView() {
     );
   }
 
+  if (isSubscriptionBlocked && merchantSubscription?.access) {
+    const isTrialExpired = merchantSubscription.access.state === 'trial_expired';
+    const isSuspended = merchantSubscription.access.state === 'suspended';
+    const priceXof = merchantSubscription.priceXof || 5000;
+    return (
+      <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 rounded-2xl p-8 text-center space-y-4">
+        <CreditCard className="w-10 h-10 text-amber-600 mx-auto" />
+        <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+          {isTrialExpired
+            ? 'Votre période d’essai gratuite est terminée'
+            : isSuspended
+              ? 'Votre abonnement commerçant est suspendu'
+              : 'Votre abonnement mensuel a expiré'}
+        </h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Pour continuer à créer votre boutique, publier des produits ou modifier vos prix et stocks, activez votre abonnement mensuel Wave Business ({formatXOF(priceXof)} / 30 jours).
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={openSubscriptionTab}
+            className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
+          >
+            Activer mon abonnement — {formatXOF(priceXof)}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('profil')}
+            className="px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Voir mon profil
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!myShop) {
     return (
       <div className="max-w-2xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6">
@@ -647,6 +731,46 @@ export function PublishView() {
             Votre boutique possède son propre catalogue, ses vidéos, ses commandes et ses statistiques isolées.
           </p>
         </div>
+
+        {isSubscriptionUnavailable && merchantSubscriptionLoading && (
+          <div className="rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50 dark:bg-sky-950/30 p-3.5 text-xs text-sky-900 dark:text-sky-200 flex items-center gap-2.5">
+            <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />
+            <span>Initialisation et vérification de votre essai gratuit de 7 jours...</span>
+          </div>
+        )}
+
+        {isSubscriptionUnavailable && !merchantSubscriptionLoading && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 text-xs text-amber-900 dark:text-amber-200 space-y-2.5">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold">Vérification de votre essai gratuit (7 jours) impossible</p>
+                <p className="leading-relaxed">
+                  {merchantSubscriptionError ||
+                    'Cliquez sur « Réessayer la vérification » pour activer votre essai gratuit de 7 jours dans Firestore.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 pl-6">
+              <button
+                type="button"
+                disabled={merchantSubscriptionLoading}
+                onClick={() => void refreshMerchantSubscription()}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${merchantSubscriptionLoading ? 'animate-spin' : ''}`} />
+                Réessayer la vérification
+              </button>
+              <button
+                type="button"
+                onClick={openSubscriptionTab}
+                className="px-3 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-100 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                Voir « Mon abonnement »
+              </button>
+            </div>
+          </div>
+        )}
 
         <form onSubmit={handleCreateShop} className="space-y-4">
           <div className="flex items-center gap-4">

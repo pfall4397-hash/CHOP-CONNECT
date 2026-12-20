@@ -40,6 +40,7 @@ import {
   sanitizeId,
 } from '../utils/format';
 import { MerchantDashboard } from './MerchantDashboard';
+import { SubscriptionView } from './SubscriptionView';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
 import type { GeoCoords } from './ClientLocationQrCard';
 import {
@@ -79,9 +80,12 @@ export function ProfileView() {
     uploadMediaFile,
     setActiveTab,
     notifyToast,
+    merchantSubscription,
+    profileSubTabRequest,
+    clearProfileSubTabRequest,
   } = useApp();
 
-  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'upgrade' | 'notifications' | 'settings'>('orders');
+  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'subscription' | 'upgrade' | 'notifications' | 'settings'>('orders');
   const [roleRequests, setRoleRequests] = useState<RoleChangeRequest[]>([]);
   const [requestShopName, setRequestShopName] = useState('');
   const [requestMotivation, setRequestMotivation] = useState('');
@@ -184,9 +188,18 @@ export function ProfileView() {
   }, [firebaseUser?.uid, firebaseUser?.emailVerified, userProfile?.role]);
 
   useEffect(() => {
+    if (profileSubTabRequest === 'subscription') {
+      setSubTab('subscription');
+      clearProfileSubTabRequest();
+    }
+  }, [profileSubTabRequest, clearProfileSubTabRequest]);
+
+  useEffect(() => {
     if (!userProfile) return;
     if (subTab === 'merchant' && !canPublish) {
       setSubTab(userProfile.role === 'courier' ? 'courier' : canBuy ? 'orders' : 'account');
+    } else if (subTab === 'subscription' && userProfile.role !== 'merchant') {
+      setSubTab(canBuy ? 'orders' : 'account');
     } else if (subTab === 'orders' && !canBuy) {
       setSubTab(canPublish ? 'merchant' : userProfile.role === 'courier' ? 'courier' : 'account');
     } else if (subTab === 'upgrade' && userProfile.role !== 'client') {
@@ -619,6 +632,27 @@ export function ProfileView() {
           >
             <Store className="w-4 h-4" />
             Tableau de bord Commerçant
+          </button>
+        )}
+        {userProfile?.role === 'merchant' && (
+          <button
+            type="button"
+            onClick={() => setSubTab('subscription')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              subTab === 'subscription'
+                ? 'bg-emerald-600 text-white'
+                : merchantSubscription?.access && !merchantSubscription.access.allowed
+                  ? 'bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            Mon abonnement
+            {merchantSubscription?.access?.state === 'trial_active' && (
+              <span className="font-mono-num text-[11px] opacity-80">
+                (Essai {merchantSubscription.access.daysRemaining}j)
+              </span>
+            )}
           </button>
         )}
         <button
@@ -1106,6 +1140,7 @@ export function ProfileView() {
       )}
 
       {subTab === 'merchant' && canPublish && <MerchantDashboard />}
+      {subTab === 'subscription' && userProfile?.role === 'merchant' && <SubscriptionView />}
 
       {subTab === 'upgrade' && userProfile?.role === 'client' && (
         <div className="max-w-2xl space-y-5">

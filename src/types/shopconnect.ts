@@ -248,3 +248,80 @@ export interface RoleChangeRequest {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export type MerchantSubscriptionStatus = 'pending' | 'active' | 'expired' | 'suspended';
+export type MerchantTrialStatus = 'active' | 'expired' | 'converted' | 'none';
+export type MerchantAccessState =
+  | 'active'
+  | 'trial_active'
+  | 'trial_expired'
+  | 'expired'
+  | 'suspended'
+  | 'none';
+
+export interface MerchantSubscription {
+  merchantId: string;
+  status: MerchantSubscriptionStatus;
+  amount: number;
+  currency: 'XOF';
+  durationDays: number;
+  startAt?: string | null;
+  expiresAt?: string | null;
+  nextPaymentAt?: string | null;
+  lastPaymentId?: string | null;
+  trialStatus?: MerchantTrialStatus;
+  trialDurationDays?: number;
+  trialStartAt?: string | null;
+  trialEndAt?: string | null;
+  hasUsedTrial?: boolean;
+  sentReminders?: string[];
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface SubscriptionPayment {
+  id: string;
+  merchantId: string;
+  amount: number;
+  currency: 'XOF';
+  provider: 'wave';
+  waveSessionId?: string | null;
+  transactionId?: string | null;
+  clientReference: string;
+  status: 'pending' | 'succeeded' | 'failed' | 'cancelled';
+  paidAt?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface SubscriptionAuditLog {
+  id: string;
+  merchantId: string;
+  adminId: string;
+  adminEmail?: string;
+  action: 'activate' | 'suspend' | 'extend_30d' | 'price_change';
+  note?: string;
+  previousStatus?: string;
+  nextStatus?: string;
+  previousPriceXof?: number;
+  nextPriceXof?: number;
+  createdAt?: string | null;
+}
+
+export interface MerchantSubscriptionSummary {
+  subscription: MerchantSubscription | null;
+  access: {
+    allowed: boolean;
+    state: MerchantAccessState;
+    daysRemaining: number;
+    isTrial: boolean;
+    expiresAtMs: number | null;
+  };
+  priceXof: number;
+  currency: 'XOF';
+  durationDays: number;
+  trialDurationDays: number;
+  lastPayment: SubscriptionPayment | null;
+  waveConfigured: boolean;
+}
+

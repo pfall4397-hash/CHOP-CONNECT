@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Store, TrendingUp, Package, Users, Truck, Check, RotateCcw, QrCode, MapPin } from 'lucide-react';
+import { Store, TrendingUp, Package, Users, Truck, Check, RotateCcw, QrCode, MapPin, CreditCard } from 'lucide-react';
 import {
   collection,
   doc,
@@ -39,6 +39,8 @@ export function MerchantDashboard() {
     firebaseUser,
     canPublish,
     commissionRate,
+    merchantSubscription,
+    openSubscriptionTab,
     notifyToast,
     setActiveTab,
   } = useApp();
@@ -306,8 +308,54 @@ export function MerchantDashboard() {
     }
   };
 
+  const subAccess = merchantSubscription?.access;
+  const subPriceXof = merchantSubscription?.priceXof ?? 5000;
+
   return (
     <div className="space-y-6">
+      {merchantSubscription && subAccess && (
+        <div
+          className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            subAccess.state === 'active'
+              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200'
+              : subAccess.state === 'trial_active'
+                ? 'bg-sky-50/70 dark:bg-sky-950/30 border-sky-200 dark:border-sky-900 text-sky-900 dark:text-sky-200'
+                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <CreditCard className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                {subAccess.state === 'active'
+                  ? `Abonnement actif · ${subAccess.daysRemaining} jour(s) restant(s)`
+                  : subAccess.state === 'trial_active'
+                    ? `Essai gratuit actif · ${subAccess.daysRemaining} jour(s) restant(s)`
+                    : subAccess.state === 'trial_expired'
+                      ? 'Votre période d’essai gratuite est terminée'
+                      : subAccess.state === 'suspended'
+                        ? 'Votre abonnement commerçant est suspendu'
+                        : 'Votre abonnement mensuel a expiré'}
+              </p>
+              <p className="opacity-85 mt-0.5">
+                {subAccess.allowed
+                  ? `Tarif de renouvellement : ${formatXOF(subPriceXof)} / 30 jours via Wave Business.`
+                  : 'Votre boutique est temporairement masquée jusqu’au paiement ou renouvellement.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openSubscriptionTab}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap shrink-0"
+          >
+            {subAccess.allowed
+              ? 'Mon abonnement'
+              : `Activer mon abonnement — ${formatXOF(subPriceXof)}`}
+          </button>
+        </div>
+      )}
+
       {/* KPI Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">

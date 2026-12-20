@@ -8,8 +8,25 @@ import type { Request, Response } from 'express';
 import multer from 'multer';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import type { DocumentData, Firestore } from 'firebase-admin/firestore';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
+import {
+  CURRENCY_XOF,
+  DEFAULT_SUBSCRIPTION_AMOUNT_XOF,
+  SUBSCRIPTION_DURATION_DAYS,
+  TRIAL_DURATION_DAYS,
+  computeSubscriptionWindow,
+  computeTrialWindow,
+  evaluateMerchantAccess,
+  getDueReminderThresholds,
+  hashTrialIdentity,
+  toMillisSafe,
+  validateWaveSessionActivation,
+  verifyWaveWebhookSignature,
+} from './src/utils/subscription.ts';
+import type { WaveCheckoutSessionPayload } from './src/utils/subscription.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -73,6 +90,113 @@ const upload = multer({
 
 const app = express();
 app.set('trust proxy', true);
+
+// Normalize AI Studio preview numeric path prefix (e.g. /8316/api/... -> /api/...)
+app.use((req: Request, _res: Response, next) => {
+  if (/^\/[0-9]+(?=\/(?:api|uploads)(?:\/|\?|$))/.test(req.url)) {
+    req.url = req.url.replace(/^\/[0-9]+/, '');
+  }
+  next();
+});
+
+// IMPORTANT: Wave webhook MUST receive raw body BEFORE express.json() parses it.
+app.post(
+  '/api/webhooks/wave',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  async (req: Request, res: Response) => {
+    const db = getAdminDb(res);
+    if (!db) return;
+
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(typeof req.body === 'string' ? req.body : '', 'utf8');
+
+    const verification = verifyWaveWebhookSignature({
+      rawBody,
+      signatureHeader: req.header('Wave-Signature') || req.header('wave-signature'),
+      webhookSecret: process.env.WAVE_WEBHOOK_SECRET,
+      maxSkewSec: 300,
+    });
+
+    if (!verification.ok) {
+      res.status(401).json({ error: verification.reason || 'Signature Wave invalide' });
+      return;
+    }
+
+    let event: {
+      type?: string;
+      data?: WaveCheckoutSessionPayload;
+    };
+    try {
+      event = JSON.parse(rawBody.toString('utf8')) as {
+        type?: string;
+        data?: WaveCheckoutSessionPayload;
+      };
+    } catch {
+      res.status(400).json({ error: 'Corps JSON webhook invalide' });
+      return;
+    }
+
+    const eventType = typeof event?.type === 'string' ? event.type.trim() : '';
+    const session = event?.data;
+    if (!eventType || !session || typeof session !== 'object') {
+      res.status(400).json({ error: 'Événement webhook incomplet' });
+      return;
+    }
+
+    if (eventType === 'checkout.session.completed') {
+      try {
+        const result = await activateSubscriptionFromVerifiedSession(db, session, {
+          source: 'webhook',
+        });
+        if (!result.ok) {
+          res.status(result.statusCode).json({ error: result.reason });
+          return;
+        }
+        res.status(200).json({
+          received: true,
+          processed: !result.alreadyProcessed,
+          alreadyProcessed: result.alreadyProcessed,
+        });
+        return;
+      } catch (err) {
+        console.error('Webhook Wave activation error:', err instanceof Error ? err.message : err);
+        res.status(500).json({ error: 'Erreur serveur lors de l’activation de l’abonnement' });
+        return;
+      }
+    }
+
+    if (eventType === 'checkout.session.payment_failed') {
+      try {
+        const paymentRef = await findSubscriptionPaymentRef(db, {
+          waveSessionId: session.id,
+          clientReference: session.client_reference,
+        });
+        if (paymentRef) {
+          await db.runTransaction(async (tx) => {
+            const snap = await tx.get(paymentRef);
+            if (!snap.exists) return;
+            const current = snap.data() || {};
+            if (current.status === 'succeeded') return; // Never downgrade succeeded payment
+            tx.update(paymentRef, {
+              status: 'failed',
+              updatedAt: Timestamp.now(),
+            });
+          });
+        }
+        res.status(200).json({ received: true, status: 'failed_recorded' });
+        return;
+      } catch (err) {
+        console.error('Webhook Wave failure error:', err instanceof Error ? err.message : err);
+        res.status(500).json({ error: 'Erreur lors de l’enregistrement de l’échec de paiement' });
+        return;
+      }
+    }
+
+    res.status(200).json({ received: true, ignored: true });
+  },
+);
+
 app.use(express.json({ limit: '1mb' }));
 app.use((_req: Request, res: Response, next) => {
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
@@ -127,24 +251,513 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true, service: 'SHOP CONNECT API', timestamp: new Date().toISOString() });
 });
 
-function loadFirebaseProjectId(): string | null {
+interface FirebaseAppletConfig {
+  projectId?: unknown;
+  firestoreDatabaseId?: unknown;
+}
+
+function loadFirebaseAppletConfig(): { projectId: string | null; databaseId: string | null } {
   try {
     const raw = fs.readFileSync(path.resolve(ROOT_DIR, 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: unknown };
-    const projectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
-    if (!projectId || projectId === 'remixed-project-id') {
-      return null;
-    }
-    return projectId;
+    const parsed = JSON.parse(raw) as FirebaseAppletConfig;
+    const rawProjectId = typeof parsed.projectId === 'string' ? parsed.projectId.trim() : '';
+    const rawDbId = typeof parsed.firestoreDatabaseId === 'string' ? parsed.firestoreDatabaseId.trim() : '';
+    return {
+      projectId: !rawProjectId || rawProjectId === 'remixed-project-id' ? null : rawProjectId,
+      databaseId: !rawDbId ? null : rawDbId,
+    };
   } catch {
-    return null;
+    return { projectId: null, databaseId: null };
   }
 }
 
-const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
+const appletConfig = loadFirebaseAppletConfig();
+const FIREBASE_PROJECT_ID =
+  (process.env.FIREBASE_PROJECT_ID || '').trim() || appletConfig.projectId;
+const FIRESTORE_DATABASE_ID =
+  (process.env.FIRESTORE_DATABASE_ID || '').trim() || appletConfig.databaseId || '(default)';
+
 const firebaseAdminApp = FIREBASE_PROJECT_ID
   ? (getApps().length ? getApp() : initializeApp({ projectId: FIREBASE_PROJECT_ID }))
   : null;
+
+const adminDb: Firestore | null = firebaseAdminApp
+  ? getFirestore(firebaseAdminApp, FIRESTORE_DATABASE_ID)
+  : null;
+
+const DEMO_SHOP_IDS = new Set([
+  'shop_teranga_wax',
+  'shop_almadies_tech',
+  'shop_niayes_botanica',
+  'shop_goree_artisanat',
+]);
+
+const DEFAULT_PAGES_APP_URL = 'https://pfall4397-hash.github.io/CHOP-CONNECT';
+
+function getAdminDb(res: Response): Firestore | null {
+  if (!adminDb) {
+    res.status(503).json({
+      error: 'Base de données serveur Firestore non configurée.',
+    });
+    return null;
+  }
+  return adminDb;
+}
+
+function serializeTimestamp(val: unknown): string | null {
+  const ms = toMillisSafe(val);
+  return ms !== null ? new Date(ms).toISOString() : null;
+}
+
+function serializeSubscriptionDoc(merchantId: string, data: DocumentData | undefined | null) {
+  if (!data) return null;
+  return {
+    merchantId,
+    status: (data.status as string) || 'pending',
+    amount: Number(data.amount || DEFAULT_SUBSCRIPTION_AMOUNT_XOF),
+    currency: 'XOF' as const,
+    durationDays: Number(data.durationDays || SUBSCRIPTION_DURATION_DAYS),
+    startAt: serializeTimestamp(data.startAt),
+    expiresAt: serializeTimestamp(data.expiresAt),
+    nextPaymentAt: serializeTimestamp(data.nextPaymentAt),
+    lastPaymentId: typeof data.lastPaymentId === 'string' ? data.lastPaymentId : null,
+    trialStatus: (data.trialStatus as string) || 'none',
+    trialDurationDays: Number(data.trialDurationDays || TRIAL_DURATION_DAYS),
+    trialStartAt: serializeTimestamp(data.trialStartAt),
+    trialEndAt: serializeTimestamp(data.trialEndAt),
+    hasUsedTrial: Boolean(data.hasUsedTrial),
+    sentReminders: Array.isArray(data.sentReminders) ? (data.sentReminders as string[]) : [],
+    createdAt: serializeTimestamp(data.createdAt),
+    updatedAt: serializeTimestamp(data.updatedAt),
+  };
+}
+
+function serializePaymentDoc(id: string, data: DocumentData) {
+  return {
+    id,
+    merchantId: String(data.merchantId || ''),
+    amount: Number(data.amount || DEFAULT_SUBSCRIPTION_AMOUNT_XOF),
+    currency: 'XOF' as const,
+    provider: 'wave' as const,
+    waveSessionId: typeof data.waveSessionId === 'string' ? data.waveSessionId : null,
+    transactionId: typeof data.transactionId === 'string' ? data.transactionId : null,
+    clientReference: String(data.clientReference || ''),
+    status: (data.status as 'pending' | 'succeeded' | 'failed' | 'cancelled') || 'pending',
+    paidAt: serializeTimestamp(data.paidAt),
+    createdAt: serializeTimestamp(data.createdAt),
+    updatedAt: serializeTimestamp(data.updatedAt),
+  };
+}
+
+function serializeAuditLogDoc(id: string, data: DocumentData) {
+  return {
+    id,
+    merchantId: String(data.merchantId || ''),
+    adminId: String(data.adminId || ''),
+    adminEmail: typeof data.adminEmail === 'string' ? data.adminEmail : '',
+    action: String(data.action || ''),
+    note: typeof data.note === 'string' ? data.note : '',
+    previousStatus: typeof data.previousStatus === 'string' ? data.previousStatus : '',
+    nextStatus: typeof data.nextStatus === 'string' ? data.nextStatus : '',
+    previousPriceXof: typeof data.previousPriceXof === 'number' ? data.previousPriceXof : undefined,
+    nextPriceXof: typeof data.nextPriceXof === 'number' ? data.nextPriceXof : undefined,
+    createdAt: serializeTimestamp(data.createdAt),
+  };
+}
+
+function buildAccessFromData(data: DocumentData | undefined | null, nowMs = Date.now()) {
+  if (!data) return evaluateMerchantAccess(null, nowMs);
+  return evaluateMerchantAccess(
+    {
+      status: typeof data.status === 'string' ? data.status : null,
+      startAtMs: toMillisSafe(data.startAt),
+      expiresAtMs: toMillisSafe(data.expiresAt),
+      trialStatus: typeof data.trialStatus === 'string' ? data.trialStatus : null,
+      trialStartAtMs: toMillisSafe(data.trialStartAt),
+      trialEndAtMs: toMillisSafe(data.trialEndAt),
+      hasUsedTrial: Boolean(data.hasUsedTrial),
+    },
+    nowMs,
+  );
+}
+
+async function getConfiguredSubscriptionPrice(db: Firestore): Promise<number> {
+  try {
+    const snap = await db.collection('platformSettings').doc('global').get();
+    if (snap.exists) {
+      const candidate = Number(snap.data()?.subscriptionAmountXof);
+      if (Number.isFinite(candidate) && candidate >= 100 && candidate <= 1_000_000) {
+        return Math.round(candidate);
+      }
+    }
+  } catch {
+    // Fallback to definitive default price
+  }
+  return DEFAULT_SUBSCRIPTION_AMOUNT_XOF;
+}
+
+async function setMerchantShopsActive(db: Firestore, merchantId: string, isActive: boolean) {
+  const shopsSnap = await db.collection('shops').where('ownerId', '==', merchantId).get();
+  if (shopsSnap.empty) return;
+  const batch = db.batch();
+  let updates = 0;
+  const now = Timestamp.now();
+  for (const docSnap of shopsSnap.docs) {
+    if (DEMO_SHOP_IDS.has(docSnap.id)) continue;
+    const currentActive = docSnap.data()?.isActive;
+    if (currentActive !== isActive) {
+      batch.update(docSnap.ref, { isActive, updatedAt: now });
+      updates += 1;
+    }
+  }
+  if (updates > 0) {
+    await batch.commit();
+  }
+}
+
+async function ensureMerchantTrial(
+  db: Firestore,
+  merchantId: string,
+  email: string,
+  priceXof: number,
+): Promise<{ data: DocumentData; trialCreated: boolean; trialBlockedByLedger: boolean }> {
+  const subRef = db.collection('merchantSubscriptions').doc(merchantId);
+  const uidHash = hashTrialIdentity(`uid:${merchantId}`);
+  const emailNormalized = email.trim().toLowerCase();
+  const emailHash = emailNormalized ? hashTrialIdentity(`email:${emailNormalized}`) : '';
+  const uidTrialRef = db.collection('merchantTrials').doc(uidHash);
+  const emailTrialRef = emailHash ? db.collection('merchantTrials').doc(emailHash) : null;
+
+  return db.runTransaction(async (tx) => {
+    const subSnap = await tx.get(subRef);
+    if (subSnap.exists) {
+      return {
+        data: subSnap.data() || {},
+        trialCreated: false,
+        trialBlockedByLedger: false,
+      };
+    }
+
+    const uidTrialSnap = await tx.get(uidTrialRef);
+    const emailTrialSnap = emailTrialRef ? await tx.get(emailTrialRef) : null;
+    const alreadyUsed = uidTrialSnap.exists || Boolean(emailTrialSnap?.exists);
+    const nowMs = Date.now();
+    const nowTs = Timestamp.fromMillis(nowMs);
+
+    if (alreadyUsed) {
+      const blockedDoc: DocumentData = {
+        merchantId,
+        status: 'expired',
+        amount: priceXof,
+        currency: CURRENCY_XOF,
+        durationDays: SUBSCRIPTION_DURATION_DAYS,
+        startAt: null,
+        expiresAt: null,
+        nextPaymentAt: null,
+        lastPaymentId: null,
+        trialStatus: 'expired',
+        trialDurationDays: TRIAL_DURATION_DAYS,
+        trialStartAt: null,
+        trialEndAt: null,
+        hasUsedTrial: true,
+        sentReminders: [],
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      };
+      tx.set(subRef, blockedDoc);
+      return { data: blockedDoc, trialCreated: false, trialBlockedByLedger: true };
+    }
+
+    const trial = computeTrialWindow(nowMs, TRIAL_DURATION_DAYS);
+    const trialStartTs = Timestamp.fromMillis(trial.trialStartAtMs);
+    const trialEndTs = Timestamp.fromMillis(trial.trialEndAtMs);
+
+    const subDoc: DocumentData = {
+      merchantId,
+      status: 'pending',
+      amount: priceXof,
+      currency: CURRENCY_XOF,
+      durationDays: SUBSCRIPTION_DURATION_DAYS,
+      startAt: null,
+      expiresAt: null,
+      nextPaymentAt: trialEndTs,
+      lastPaymentId: null,
+      trialStatus: 'active',
+      trialDurationDays: trial.trialDurationDays,
+      trialStartAt: trialStartTs,
+      trialEndAt: trialEndTs,
+      hasUsedTrial: true,
+      sentReminders: [],
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    };
+
+    tx.set(subRef, subDoc);
+    tx.set(uidTrialRef, {
+      identityHash: uidHash,
+      merchantId,
+      startedAt: trialStartTs,
+      expiresAt: trialEndTs,
+    });
+    if (emailTrialRef && emailHash) {
+      tx.set(emailTrialRef, {
+        identityHash: emailHash,
+        merchantId,
+        startedAt: trialStartTs,
+        expiresAt: trialEndTs,
+      });
+    }
+
+    return { data: subDoc, trialCreated: true, trialBlockedByLedger: false };
+  });
+}
+
+async function syncMerchantExpiry(db: Firestore, merchantId: string, data: DocumentData): Promise<DocumentData> {
+  const nowMs = Date.now();
+  const status = typeof data.status === 'string' ? data.status : 'pending';
+  const trialStatus = typeof data.trialStatus === 'string' ? data.trialStatus : 'none';
+  const expiresAtMs = toMillisSafe(data.expiresAt);
+  const trialEndAtMs = toMillisSafe(data.trialEndAt);
+  const updates: Record<string, unknown> = {};
+
+  const paidExpired = status === 'active' && typeof expiresAtMs === 'number' && expiresAtMs <= nowMs;
+  const trialExpired = trialStatus === 'active' && typeof trialEndAtMs === 'number' && trialEndAtMs <= nowMs;
+
+  if (paidExpired) {
+    updates.status = 'expired';
+  }
+  if (trialExpired) {
+    updates.trialStatus = 'expired';
+    if (status === 'pending') {
+      updates.status = 'expired';
+    }
+  }
+
+  if (Object.keys(updates).length > 0) {
+    updates.updatedAt = Timestamp.now();
+    await db.collection('merchantSubscriptions').doc(merchantId).update(updates);
+    const merged = { ...data, ...updates };
+    const access = buildAccessFromData(merged, nowMs);
+    if (!access.allowed) {
+      await setMerchantShopsActive(db, merchantId, false);
+    }
+    return merged;
+  }
+
+  const access = buildAccessFromData(data, nowMs);
+  if (status === 'suspended' || status === 'expired' || (!access.allowed && (trialStatus === 'expired' || paidExpired))) {
+    await setMerchantShopsActive(db, merchantId, false);
+  }
+  return data;
+}
+
+async function findSubscriptionPaymentRef(
+  db: Firestore,
+  params: { waveSessionId?: string | null; clientReference?: string | null },
+) {
+  if (params.waveSessionId && typeof params.waveSessionId === 'string') {
+    const snap = await db
+      .collection('subscriptionPayments')
+      .where('waveSessionId', '==', params.waveSessionId.trim())
+      .limit(1)
+      .get();
+    if (!snap.empty) return snap.docs[0].ref;
+  }
+  if (params.clientReference && typeof params.clientReference === 'string') {
+    const snap = await db
+      .collection('subscriptionPayments')
+      .where('clientReference', '==', params.clientReference.trim())
+      .limit(1)
+      .get();
+    if (!snap.empty) return snap.docs[0].ref;
+  }
+  return null;
+}
+
+async function activateSubscriptionFromVerifiedSession(
+  db: Firestore,
+  session: WaveCheckoutSessionPayload,
+  options: { source: 'webhook' | 'verify'; expectedMerchantId?: string },
+): Promise<
+  | { ok: true; alreadyProcessed: boolean; merchantId: string; paymentId: string; subscription: DocumentData }
+  | { ok: false; statusCode: number; reason: string }
+> {
+  const paymentRef = await findSubscriptionPaymentRef(db, {
+    waveSessionId: session.id,
+    clientReference: session.client_reference,
+  });
+  if (!paymentRef) {
+    return { ok: false, statusCode: 404, reason: 'Transaction d’abonnement introuvable' };
+  }
+
+  const nowMs = Date.now();
+  const nowTs = Timestamp.fromMillis(nowMs);
+
+  const txResult = await db.runTransaction(async (tx) => {
+    const paymentSnap = await tx.get(paymentRef);
+    if (!paymentSnap.exists) {
+      return { ok: false as const, statusCode: 404, reason: 'Transaction introuvable' };
+    }
+    const payment = paymentSnap.data() || {};
+    const merchantId = String(payment.merchantId || '');
+    if (!merchantId) {
+      return { ok: false as const, statusCode: 400, reason: 'Commerçant associé manquant' };
+    }
+    if (options.expectedMerchantId && merchantId !== options.expectedMerchantId) {
+      return { ok: false as const, statusCode: 403, reason: 'Transaction non associée à ce compte' };
+    }
+
+    const expectedRef = String(payment.clientReference || '');
+    const expectedAmount = Number(payment.amount || DEFAULT_SUBSCRIPTION_AMOUNT_XOF);
+    const expectedCurrency = String(payment.currency || CURRENCY_XOF);
+
+    const validation = validateWaveSessionActivation({
+      session,
+      expectedRef,
+      expectedAmount,
+      expectedCurrency,
+    });
+    if (!validation.ok) {
+      return { ok: false as const, statusCode: 400, reason: validation.reason || 'Validation Wave échouée' };
+    }
+
+    const subRef = db.collection('merchantSubscriptions').doc(merchantId);
+    const subSnap = await tx.get(subRef);
+    const existingSub = subSnap.exists ? (subSnap.data() || {}) : {};
+
+    // Idempotency guarantee: never extend twice for the same payment!
+    if (payment.status === 'succeeded') {
+      return {
+        ok: true as const,
+        alreadyProcessed: true,
+        merchantId,
+        paymentId: paymentSnap.id,
+        subscription: existingSub,
+      };
+    }
+
+    const window = computeSubscriptionWindow({
+      existingStatus: typeof existingSub.status === 'string' ? existingSub.status : null,
+      existingStartAtMs: toMillisSafe(existingSub.startAt),
+      existingExpiresAtMs: toMillisSafe(existingSub.expiresAt),
+      nowMs,
+      durationDays: SUBSCRIPTION_DURATION_DAYS,
+    });
+
+    const startTs = Timestamp.fromMillis(window.startAtMs);
+    const expiresTs = Timestamp.fromMillis(window.expiresAtMs);
+
+    tx.update(paymentRef, {
+      status: 'succeeded',
+      waveSessionId: session.id || payment.waveSessionId || null,
+      transactionId:
+        typeof session.transaction_id === 'string' && session.transaction_id.trim()
+          ? session.transaction_id.trim()
+          : (session.id || null),
+      paidAt: nowTs,
+      updatedAt: nowTs,
+      verifiedVia: options.source,
+    });
+
+    const nextSubData: DocumentData = {
+      merchantId,
+      status: 'active',
+      amount: expectedAmount,
+      currency: CURRENCY_XOF,
+      durationDays: SUBSCRIPTION_DURATION_DAYS,
+      startAt: startTs,
+      expiresAt: expiresTs,
+      nextPaymentAt: expiresTs,
+      lastPaymentId: paymentSnap.id,
+      trialStatus: existingSub.hasUsedTrial ? 'converted' : 'none',
+      trialDurationDays: Number(existingSub.trialDurationDays || TRIAL_DURATION_DAYS),
+      trialStartAt: existingSub.trialStartAt ?? null,
+      trialEndAt: existingSub.trialEndAt ?? null,
+      hasUsedTrial: Boolean(existingSub.hasUsedTrial),
+      sentReminders: Array.isArray(existingSub.sentReminders) ? existingSub.sentReminders : [],
+      createdAt: existingSub.createdAt ?? nowTs,
+      updatedAt: nowTs,
+    };
+    tx.set(subRef, nextSubData, { merge: true });
+
+    const notifId = `notif_sub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const notifRef = db.collection('notifications').doc(notifId);
+    tx.set(notifRef, {
+      id: notifId,
+      recipientId: merchantId,
+      title: window.extendedFromExisting ? 'Abonnement renouvelé (+30 jours)' : 'Abonnement activé (30 jours)',
+      body: `Votre paiement Wave de ${expectedAmount.toLocaleString('fr-FR')} FCFA a été confirmé. Votre boutique est active jusqu'au ${new Date(window.expiresAtMs).toLocaleDateString('fr-FR')}.`,
+      type: 'payment',
+      linkTab: 'profil',
+      read: false,
+      createdAt: nowTs,
+    });
+
+    return {
+      ok: true as const,
+      alreadyProcessed: false,
+      merchantId,
+      paymentId: paymentSnap.id,
+      subscription: nextSubData,
+    };
+  });
+
+  if (txResult.ok && !txResult.alreadyProcessed) {
+    await setMerchantShopsActive(db, txResult.merchantId, true).catch(() => undefined);
+  }
+
+  return txResult;
+}
+
+async function buildMerchantSubscriptionSummary(db: Firestore, merchantId: string, subData: DocumentData | null) {
+  const priceXof = await getConfiguredSubscriptionPrice(db);
+  const access = buildAccessFromData(subData);
+  let lastPayment: ReturnType<typeof serializePaymentDoc> | null = null;
+  try {
+    const paySnap = await db
+      .collection('subscriptionPayments')
+      .where('merchantId', '==', merchantId)
+      .orderBy('createdAt', 'desc')
+      .limit(1)
+      .get();
+    if (!paySnap.empty) {
+      lastPayment = serializePaymentDoc(paySnap.docs[0].id, paySnap.docs[0].data());
+    }
+  } catch {
+    // Fallback without composite index
+    const paySnap = await db
+      .collection('subscriptionPayments')
+      .where('merchantId', '==', merchantId)
+      .limit(20)
+      .get();
+    if (!paySnap.empty) {
+      const sorted = paySnap.docs
+        .map((d) => serializePaymentDoc(d.id, d.data()))
+        .sort((a, b) => (toMillisSafe(b.createdAt) || 0) - (toMillisSafe(a.createdAt) || 0));
+      lastPayment = sorted[0] || null;
+    }
+  }
+
+  return {
+    subscription: serializeSubscriptionDoc(merchantId, subData),
+    access,
+    priceXof,
+    currency: CURRENCY_XOF,
+    durationDays: SUBSCRIPTION_DURATION_DAYS,
+    trialDurationDays: TRIAL_DURATION_DAYS,
+    lastPayment,
+    waveConfigured: Boolean(cleanEnvValue(process.env.WAVE_API_KEY)),
+  };
+}
+
+function getSubscriptionReturnUrls() {
+  const appBase = (
+    cleanEnvValue(process.env.APP_URL) || DEFAULT_PAGES_APP_URL
+  ).replace(/\/+$/, '');
+  const successBase = cleanEnvValue(process.env.WAVE_SUCCESS_URL) || `${appBase}/?subscription=success`;
+  const errorBase = cleanEnvValue(process.env.WAVE_ERROR_URL) || `${appBase}/?subscription=error`;
+  return { successBase, errorBase };
+}
 
 interface VerifiedBearerUser {
   uid: string;
@@ -190,6 +803,63 @@ async function requireVerifiedFirebaseUser(req: Request, res: Response): Promise
     return null;
   }
   return caller;
+}
+
+async function isAdminCaller(db: Firestore, caller: VerifiedBearerUser): Promise<boolean> {
+  if (caller.emailVerified && caller.email === BOOTSTRAP_ADMIN_EMAIL) return true;
+  try {
+    const adminDoc = await db.collection('admins').doc(caller.uid).get();
+    return adminDoc.exists;
+  } catch {
+    return false;
+  }
+}
+
+async function requireMerchantCaller(
+  req: Request,
+  res: Response,
+): Promise<{ caller: VerifiedBearerUser; db: Firestore; userDoc: DocumentData } | null> {
+  const caller = await requireVerifiedFirebaseUser(req, res);
+  if (!caller) return null;
+  const db = getAdminDb(res);
+  if (!db) return null;
+  try {
+    const userSnap = await db.collection('users').doc(caller.uid).get();
+    if (!userSnap.exists) {
+      res.status(403).json({ error: 'Profil utilisateur introuvable.' });
+      return null;
+    }
+    const userDoc = userSnap.data() || {};
+    if (userDoc.role !== 'merchant') {
+      res.status(403).json({
+        error: 'L’abonnement Wave Business est réservé exclusivement aux comptes Commerçant.',
+      });
+      return null;
+    }
+    return { caller, db, userDoc };
+  } catch (err) {
+    console.error('requireMerchantCaller error:', err instanceof Error ? err.message : err);
+    res.status(503).json({
+      error: 'Accès serveur à Firestore indisponible (vérifiez les autorisations IAM du projet).',
+    });
+    return null;
+  }
+}
+
+async function requireAdminCaller(
+  req: Request,
+  res: Response,
+): Promise<{ caller: VerifiedBearerUser; db: Firestore } | null> {
+  const caller = await requireVerifiedFirebaseUser(req, res);
+  if (!caller) return null;
+  const db = getAdminDb(res);
+  if (!db) return null;
+  const allowed = await isAdminCaller(db, caller);
+  if (!allowed) {
+    res.status(403).json({ error: 'Accès réservé aux administrateurs SHOP CONNECT.' });
+    return null;
+  }
+  return { caller, db };
 }
 
 const OWNERS_FILE = path.resolve(UPLOADS_DIR, '.owners.json');
@@ -655,14 +1325,32 @@ app.post('/api/payments/initiate', async (req: Request, res: Response) => {
     return;
   }
 
+  // Sandbox fallback NEVER fakes a succeeded Wave payment!
+  if (method === 'wave') {
+    if (IS_PROD) {
+      res.status(503).json({
+        error: 'Paiement Wave Business indisponible : WAVE_API_KEY non configurée sur le serveur.',
+      });
+      return;
+    }
+    res.json({
+      mode: 'sandbox',
+      status: 'pending',
+      providerRef,
+      sessionId: null,
+      checkoutUrl: null,
+      maskedAccount,
+    });
+    return;
+  }
+
   res.json({
-    mode: 'sandbox',
-    status: method === 'cod' ? 'pending' : 'succeeded',
+    mode: 'cod',
+    status: 'pending',
     providerRef,
     sessionId: null,
     checkoutUrl: null,
     maskedAccount,
-    confirmedAt: new Date().toISOString(),
   });
 });
 
@@ -677,11 +1365,8 @@ app.get('/api/payments/wave/status/:sessionId', async (req: Request, res: Respon
   }
 
   if (!process.env.WAVE_API_KEY) {
-    res.json({
-      mode: 'sandbox',
-      sessionId,
-      paymentStatus: 'succeeded',
-      checkoutStatus: 'complete',
+    res.status(503).json({
+      error: 'Vérification Wave Business indisponible : WAVE_API_KEY non configurée sur le serveur.',
     });
     return;
   }
@@ -711,6 +1396,605 @@ app.get('/api/payments/wave/status/:sessionId', async (req: Request, res: Respon
     res.status(502).json({ error: 'Erreur réseau lors de la vérification Wave Business' });
   }
 });
+
+// ============================================================
+// WAVE BUSINESS MERCHANT SUBSCRIPTIONS & 7-DAY FREE TRIAL API
+// ============================================================
+
+app.post('/api/subscriptions/trial/start', async (req: Request, res: Response) => {
+  const ctx = await requireMerchantCaller(req, res);
+  if (!ctx) return;
+  try {
+    const priceXof = await getConfiguredSubscriptionPrice(ctx.db);
+    const result = await ensureMerchantTrial(ctx.db, ctx.caller.uid, ctx.caller.email, priceXof);
+    const synced = await syncMerchantExpiry(ctx.db, ctx.caller.uid, result.data);
+    const summary = await buildMerchantSubscriptionSummary(ctx.db, ctx.caller.uid, synced);
+    res.json({
+      ...summary,
+      trialCreated: result.trialCreated,
+      trialBlockedByLedger: result.trialBlockedByLedger,
+    });
+  } catch (err) {
+    console.error('trial/start error:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible d’initialiser la période d’essai gratuite.' });
+  }
+});
+
+app.get('/api/subscriptions/me', async (req: Request, res: Response) => {
+  const ctx = await requireMerchantCaller(req, res);
+  if (!ctx) return;
+  try {
+    const priceXof = await getConfiguredSubscriptionPrice(ctx.db);
+    const result = await ensureMerchantTrial(ctx.db, ctx.caller.uid, ctx.caller.email, priceXof);
+    const synced = await syncMerchantExpiry(ctx.db, ctx.caller.uid, result.data);
+    const summary = await buildMerchantSubscriptionSummary(ctx.db, ctx.caller.uid, synced);
+    res.json(summary);
+  } catch (err) {
+    console.error('subscriptions/me error:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible de charger votre abonnement.' });
+  }
+});
+
+app.get('/api/subscriptions/history', async (req: Request, res: Response) => {
+  const ctx = await requireMerchantCaller(req, res);
+  if (!ctx) return;
+  try {
+    let payments: ReturnType<typeof serializePaymentDoc>[] = [];
+    try {
+      const snap = await ctx.db
+        .collection('subscriptionPayments')
+        .where('merchantId', '==', ctx.caller.uid)
+        .orderBy('createdAt', 'desc')
+        .limit(50)
+        .get();
+      payments = snap.docs.map((d) => serializePaymentDoc(d.id, d.data()));
+    } catch {
+      const snap = await ctx.db
+        .collection('subscriptionPayments')
+        .where('merchantId', '==', ctx.caller.uid)
+        .limit(50)
+        .get();
+      payments = snap.docs
+        .map((d) => serializePaymentDoc(d.id, d.data()))
+        .sort((a, b) => (toMillisSafe(b.createdAt) || 0) - (toMillisSafe(a.createdAt) || 0));
+    }
+    res.json({ payments });
+  } catch (err) {
+    console.error('subscriptions/history error:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible de charger l’historique des paiements.' });
+  }
+});
+
+app.post('/api/subscriptions/wave/checkout', async (req: Request, res: Response) => {
+  const ctx = await requireMerchantCaller(req, res);
+  if (!ctx) return;
+
+  const waveApiKey = cleanEnvValue(process.env.WAVE_API_KEY);
+  if (!waveApiKey) {
+    res.status(503).json({
+      error: 'Paiement Wave Business temporairement indisponible : WAVE_API_KEY non configurée sur le serveur.',
+    });
+    return;
+  }
+
+  try {
+    // Price is STRICTLY server-side (never read from req.body!)
+    const priceXof = await getConfiguredSubscriptionPrice(ctx.db);
+    await ensureMerchantTrial(ctx.db, ctx.caller.uid, ctx.caller.email, priceXof);
+
+    const clientReference = `SUB-${ctx.caller.uid.slice(0, 8)}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const paymentId = `subpay_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const { successBase, errorBase } = getSubscriptionReturnUrls();
+    const successUrl = `${successBase}${successBase.includes('?') ? '&' : '?'}ref=${encodeURIComponent(clientReference)}`;
+    const errorUrl = `${errorBase}${errorBase.includes('?') ? '&' : '?'}ref=${encodeURIComponent(clientReference)}`;
+
+    const waveResp = await fetch('https://api.wave.com/v1/checkout/sessions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${waveApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: String(priceXof),
+        currency: CURRENCY_XOF,
+        client_reference: clientReference,
+        success_url: successUrl,
+        error_url: errorUrl,
+      }),
+    });
+
+    if (!waveResp.ok) {
+      const errText = await waveResp.text().catch(() => '');
+      console.error('Wave checkout error:', waveResp.status, errText.slice(0, 300));
+      res.status(502).json({
+        error: 'Wave Business n’a pas pu créer la session de paiement. Réessayez dans un instant.',
+      });
+      return;
+    }
+
+    const waveData = (await waveResp.json()) as {
+      id?: string;
+      wave_launch_url?: string;
+    };
+    if (!waveData.id || !waveData.wave_launch_url) {
+      res.status(502).json({ error: 'Réponse Wave Business incomplète.' });
+      return;
+    }
+
+    const nowTs = Timestamp.now();
+    await ctx.db.collection('subscriptionPayments').doc(paymentId).set({
+      id: paymentId,
+      merchantId: ctx.caller.uid,
+      amount: priceXof,
+      currency: CURRENCY_XOF,
+      provider: 'wave',
+      waveSessionId: waveData.id,
+      transactionId: null,
+      clientReference,
+      status: 'pending',
+      paidAt: null,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    });
+
+    res.json({
+      paymentId,
+      sessionId: waveData.id,
+      clientReference,
+      amount: priceXof,
+      currency: CURRENCY_XOF,
+      wave_launch_url: waveData.wave_launch_url,
+    });
+  } catch (err) {
+    console.error('subscriptions/wave/checkout error:', err instanceof Error ? err.message : err);
+    res.status(502).json({ error: 'Erreur réseau lors de la connexion à Wave Business.' });
+  }
+});
+
+app.post('/api/subscriptions/wave/verify', async (req: Request, res: Response) => {
+  const ctx = await requireMerchantCaller(req, res);
+  if (!ctx) return;
+
+  const body = (req.body || {}) as { sessionId?: unknown; clientReference?: unknown };
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  const clientReference = typeof body.clientReference === 'string' ? body.clientReference.trim() : '';
+
+  if (!sessionId && !clientReference) {
+    res.status(400).json({ error: 'Identifiant de session ou référence de paiement manquant.' });
+    return;
+  }
+
+  try {
+    let targetPaymentRef = await findSubscriptionPaymentRef(ctx.db, {
+      waveSessionId: sessionId || null,
+      clientReference: clientReference || null,
+    });
+    if (!targetPaymentRef) {
+      // Fallback: check caller's latest pending Wave payment
+      const latestSnap = await ctx.db
+        .collection('subscriptionPayments')
+        .where('merchantId', '==', ctx.caller.uid)
+        .limit(20)
+        .get();
+      const pending = latestSnap.docs
+        .filter((d) => d.data()?.status === 'pending' && d.data()?.waveSessionId)
+        .sort((a, b) => (toMillisSafe(b.data()?.createdAt) || 0) - (toMillisSafe(a.data()?.createdAt) || 0))[0];
+      targetPaymentRef = pending ? pending.ref : null;
+    }
+
+    if (!targetPaymentRef) {
+      res.status(404).json({ error: 'Aucune transaction d’abonnement correspondante trouvée.' });
+      return;
+    }
+
+    const paymentSnap = await targetPaymentRef.get();
+    const payment = paymentSnap.data() || {};
+    if (payment.merchantId !== ctx.caller.uid) {
+      res.status(403).json({ error: 'Vous ne pouvez vérifier que vos propres paiements.' });
+      return;
+    }
+
+    if (payment.status === 'succeeded') {
+      const subSnap = await ctx.db.collection('merchantSubscriptions').doc(ctx.caller.uid).get();
+      const summary = await buildMerchantSubscriptionSummary(
+        ctx.db,
+        ctx.caller.uid,
+        subSnap.exists ? (subSnap.data() || null) : null,
+      );
+      res.json({ verified: true, alreadyProcessed: true, ...summary });
+      return;
+    }
+
+    const waveApiKey = cleanEnvValue(process.env.WAVE_API_KEY);
+    if (!waveApiKey) {
+      res.status(503).json({
+        error: 'Vérification Wave Business indisponible : WAVE_API_KEY non configurée sur le serveur.',
+      });
+      return;
+    }
+
+    const waveSessionId = String(payment.waveSessionId || sessionId || '');
+    if (!waveSessionId) {
+      res.status(400).json({ error: 'Identifiant de session Wave introuvable pour ce paiement.' });
+      return;
+    }
+
+    const waveResp = await fetch(
+      `https://api.wave.com/v1/checkout/sessions/${encodeURIComponent(waveSessionId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${waveApiKey}`,
+        },
+      },
+    );
+    if (!waveResp.ok) {
+      res.status(502).json({ error: 'Impossible de vérifier la transaction auprès de Wave Business.' });
+      return;
+    }
+
+    const sessionData = (await waveResp.json()) as WaveCheckoutSessionPayload;
+    if (sessionData.payment_status !== 'succeeded') {
+      const subSnap = await ctx.db.collection('merchantSubscriptions').doc(ctx.caller.uid).get();
+      const summary = await buildMerchantSubscriptionSummary(
+        ctx.db,
+        ctx.caller.uid,
+        subSnap.exists ? (subSnap.data() || null) : null,
+      );
+      res.json({
+        verified: false,
+        paymentStatus: sessionData.payment_status || 'processing',
+        checkoutStatus: sessionData.checkout_status || 'open',
+        ...summary,
+      });
+      return;
+    }
+
+    const activated = await activateSubscriptionFromVerifiedSession(ctx.db, sessionData, {
+      source: 'verify',
+      expectedMerchantId: ctx.caller.uid,
+    });
+    if (!activated.ok) {
+      res.status(activated.statusCode).json({ error: activated.reason });
+      return;
+    }
+
+    const summary = await buildMerchantSubscriptionSummary(ctx.db, ctx.caller.uid, activated.subscription);
+    res.json({
+      verified: true,
+      alreadyProcessed: activated.alreadyProcessed,
+      ...summary,
+    });
+  } catch (err) {
+    console.error('subscriptions/wave/verify error:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Erreur lors de la vérification du paiement Wave.' });
+  }
+});
+
+// ============================================================
+// ADMIN SUBSCRIPTION MANAGEMENT API
+// ============================================================
+
+app.get('/api/admin/subscriptions', async (req: Request, res: Response) => {
+  const ctx = await requireAdminCaller(req, res);
+  if (!ctx) return;
+
+  try {
+    const [priceXof, subsSnap, usersSnap, shopsSnap, paymentsSnap, logsSnap] = await Promise.all([
+      getConfiguredSubscriptionPrice(ctx.db),
+      ctx.db.collection('merchantSubscriptions').limit(200).get(),
+      ctx.db.collection('users').where('role', '==', 'merchant').limit(200).get(),
+      ctx.db.collection('shops').limit(200).get(),
+      ctx.db.collection('subscriptionPayments').limit(200).get(),
+      ctx.db.collection('subscriptionAuditLogs').limit(100).get(),
+    ]);
+
+    const userMap = new Map<string, DocumentData>();
+    usersSnap.docs.forEach((d) => userMap.set(d.id, d.data()));
+
+    const shopMap = new Map<string, DocumentData>();
+    shopsSnap.docs.forEach((d) => {
+      const data = d.data();
+      if (data.ownerId && !DEMO_SHOP_IDS.has(d.id)) {
+        shopMap.set(String(data.ownerId), { id: d.id, ...data });
+      }
+    });
+
+    const subMap = new Map<string, DocumentData>();
+    subsSnap.docs.forEach((d) => subMap.set(d.id, d.data()));
+
+    const allMerchantIds = new Set<string>([...userMap.keys(), ...subMap.keys()]);
+    const nowMs = Date.now();
+    const merchants = Array.from(allMerchantIds).map((merchantId) => {
+      const user = userMap.get(merchantId);
+      const shop = shopMap.get(merchantId);
+      const subData = subMap.get(merchantId) || null;
+      const access = buildAccessFromData(subData, nowMs);
+      return {
+        merchantId,
+        displayName: String(user?.displayName || 'Commerçant'),
+        email: String(user?.email || ''),
+        phone: String(user?.phone || ''),
+        shopId: shop ? String(shop.id || '') : null,
+        shopName: shop ? String(shop.name || '') : null,
+        shopActive: shop ? Boolean(shop.isActive) : false,
+        subscription: serializeSubscriptionDoc(merchantId, subData),
+        access,
+      };
+    });
+
+    const payments = paymentsSnap.docs
+      .map((d) => serializePaymentDoc(d.id, d.data()))
+      .sort((a, b) => (toMillisSafe(b.createdAt) || 0) - (toMillisSafe(a.createdAt) || 0));
+
+    const auditLogs = logsSnap.docs
+      .map((d) => serializeAuditLogDoc(d.id, d.data()))
+      .sort((a, b) => (toMillisSafe(b.createdAt) || 0) - (toMillisSafe(a.createdAt) || 0))
+      .slice(0, 60);
+
+    const kpis = {
+      totalMerchants: merchants.length,
+      activePaid: merchants.filter((m) => m.access.state === 'active').length,
+      activeTrials: merchants.filter((m) => m.access.state === 'trial_active').length,
+      expiredOrSuspended: merchants.filter((m) => !m.access.allowed).length,
+      totalRevenueXof: payments
+        .filter((p) => p.status === 'succeeded')
+        .reduce((sum, p) => sum + p.amount, 0),
+    };
+
+    res.json({
+      priceXof,
+      currency: CURRENCY_XOF,
+      durationDays: SUBSCRIPTION_DURATION_DAYS,
+      trialDurationDays: TRIAL_DURATION_DAYS,
+      waveConfigured: Boolean(cleanEnvValue(process.env.WAVE_API_KEY)),
+      webhookConfigured: Boolean(cleanEnvValue(process.env.WAVE_WEBHOOK_SECRET)),
+      kpis,
+      merchants,
+      payments: payments.slice(0, 100),
+      auditLogs,
+    });
+  } catch (err) {
+    console.error('admin/subscriptions error:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible de charger les abonnements.' });
+  }
+});
+
+app.post('/api/admin/subscriptions/:merchantId/action', async (req: Request, res: Response) => {
+  const ctx = await requireAdminCaller(req, res);
+  if (!ctx) return;
+
+  const merchantId = typeof req.params.merchantId === 'string' ? req.params.merchantId.trim() : '';
+  const body = (req.body || {}) as { action?: unknown; note?: unknown };
+  const action = typeof body.action === 'string' ? body.action.trim() : '';
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+
+  if (!merchantId || !/^[a-zA-Z0-9_-]{4,128}$/.test(merchantId)) {
+    res.status(400).json({ error: 'Identifiant commerçant invalide.' });
+    return;
+  }
+  if (action !== 'activate' && action !== 'suspend' && action !== 'extend_30d') {
+    res.status(400).json({ error: 'Action invalide (activate, suspend ou extend_30d).' });
+    return;
+  }
+
+  try {
+    const priceXof = await getConfiguredSubscriptionPrice(ctx.db);
+    const subRef = ctx.db.collection('merchantSubscriptions').doc(merchantId);
+    const nowMs = Date.now();
+    const nowTs = Timestamp.fromMillis(nowMs);
+
+    const outcome = await ctx.db.runTransaction(async (tx) => {
+      const snap = await tx.get(subRef);
+      const existing = snap.exists ? (snap.data() || {}) : {};
+      const previousStatus = String(existing.status || 'none');
+      let nextStatus = previousStatus;
+      let startAt = existing.startAt ?? nowTs;
+      let expiresAt = existing.expiresAt ?? null;
+      let nextPaymentAt = existing.nextPaymentAt ?? null;
+
+      if (action === 'suspend') {
+        nextStatus = 'suspended';
+      } else {
+        const window = computeSubscriptionWindow({
+          existingStatus: action === 'extend_30d' ? previousStatus : 'expired',
+          existingStartAtMs: toMillisSafe(existing.startAt),
+          existingExpiresAtMs: toMillisSafe(existing.expiresAt),
+          nowMs,
+          durationDays: SUBSCRIPTION_DURATION_DAYS,
+        });
+        nextStatus = 'active';
+        startAt = Timestamp.fromMillis(window.startAtMs);
+        expiresAt = Timestamp.fromMillis(window.expiresAtMs);
+        nextPaymentAt = expiresAt;
+      }
+
+      const nextDoc: DocumentData = {
+        merchantId,
+        status: nextStatus,
+        amount: Number(existing.amount || priceXof),
+        currency: CURRENCY_XOF,
+        durationDays: SUBSCRIPTION_DURATION_DAYS,
+        startAt,
+        expiresAt,
+        nextPaymentAt,
+        lastPaymentId: existing.lastPaymentId ?? null,
+        trialStatus: action === 'suspend' ? (existing.trialStatus || 'none') : (existing.hasUsedTrial ? 'converted' : 'none'),
+        trialDurationDays: Number(existing.trialDurationDays || TRIAL_DURATION_DAYS),
+        trialStartAt: existing.trialStartAt ?? null,
+        trialEndAt: existing.trialEndAt ?? null,
+        hasUsedTrial: Boolean(existing.hasUsedTrial),
+        sentReminders: Array.isArray(existing.sentReminders) ? existing.sentReminders : [],
+        createdAt: existing.createdAt ?? nowTs,
+        updatedAt: nowTs,
+      };
+      tx.set(subRef, nextDoc, { merge: true });
+
+      const logId = `sublog_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      tx.set(ctx.db.collection('subscriptionAuditLogs').doc(logId), {
+        id: logId,
+        merchantId,
+        adminId: ctx.caller.uid,
+        adminEmail: ctx.caller.email,
+        action,
+        note: note || `Action administrateur : ${action}`,
+        previousStatus,
+        nextStatus,
+        createdAt: nowTs,
+      });
+
+      const notifId = `notif_adminsub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      tx.set(ctx.db.collection('notifications').doc(notifId), {
+        id: notifId,
+        recipientId: merchantId,
+        senderId: ctx.caller.uid,
+        title:
+          action === 'suspend'
+            ? 'Abonnement commerçant suspendu'
+            : action === 'extend_30d'
+              ? 'Abonnement prolongé de 30 jours'
+              : 'Abonnement activé (30 jours)',
+        body:
+          action === 'suspend'
+            ? `Votre abonnement a été suspendu par l'administration.${note ? ` Motif : ${note}` : ''}`
+            : `Votre abonnement est actif jusqu'au ${new Date(toMillisSafe(expiresAt) || nowMs).toLocaleDateString('fr-FR')}.${note ? ` Note : ${note}` : ''}`,
+        type: 'system',
+        linkTab: 'profil',
+        read: false,
+        createdAt: nowTs,
+      });
+
+      return nextDoc;
+    });
+
+    await setMerchantShopsActive(ctx.db, merchantId, action !== 'suspend');
+
+    res.json({
+      ok: true,
+      subscription: serializeSubscriptionDoc(merchantId, outcome),
+      access: buildAccessFromData(outcome),
+    });
+  } catch (err) {
+    console.error('admin/subscriptions action error:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible d’exécuter cette action administrateur.' });
+  }
+});
+
+app.post('/api/admin/subscriptions/price', async (req: Request, res: Response) => {
+  const ctx = await requireAdminCaller(req, res);
+  if (!ctx) return;
+
+  const body = (req.body || {}) as { amountXof?: unknown; note?: unknown };
+  const amountNum = Number(body.amountXof);
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+  if (!Number.isFinite(amountNum) || amountNum < 100 || amountNum > 1_000_000) {
+    res.status(400).json({ error: 'Le tarif doit être compris entre 100 et 1 000 000 FCFA.' });
+    return;
+  }
+  const nextPrice = Math.round(amountNum);
+
+  try {
+    const previousPrice = await getConfiguredSubscriptionPrice(ctx.db);
+    const nowTs = Timestamp.now();
+    await ctx.db.collection('platformSettings').doc('global').set(
+      {
+        subscriptionAmountXof: nextPrice,
+        updatedBy: ctx.caller.uid,
+        updatedAt: nowTs,
+      },
+      { merge: true },
+    );
+
+    const logId = `sublog_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    await ctx.db.collection('subscriptionAuditLogs').doc(logId).set({
+      id: logId,
+      merchantId: 'global',
+      adminId: ctx.caller.uid,
+      adminEmail: ctx.caller.email,
+      action: 'price_change',
+      note: note || `Tarif futur mis à jour : ${previousPrice} → ${nextPrice} XOF`,
+      previousPriceXof: previousPrice,
+      nextPriceXof: nextPrice,
+      createdAt: nowTs,
+    });
+
+    res.json({ ok: true, priceXof: nextPrice, previousPriceXof: previousPrice });
+  } catch (err) {
+    console.error('admin/subscriptions/price error:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Impossible de mettre à jour le tarif d’abonnement.' });
+  }
+});
+
+// ============================================================
+// SCHEDULED EXPIRATION & IDEMPOTENT REMINDERS (J-7, J-3, J-0)
+// ============================================================
+
+async function runSubscriptionRemindersAndExpiry() {
+  if (!adminDb) return;
+  try {
+    const snap = await adminDb.collection('merchantSubscriptions').limit(500).get();
+    const nowMs = Date.now();
+    const nowTs = Timestamp.fromMillis(nowMs);
+
+    for (const docSnap of snap.docs) {
+      const merchantId = docSnap.id;
+      const rawData = docSnap.data();
+      const data = await syncMerchantExpiry(adminDb, merchantId, rawData);
+      const access = buildAccessFromData(data, nowMs);
+      if (!access.expiresAtMs) continue;
+      if (data.status === 'suspended') continue;
+
+      const isTrial = data.status !== 'active' && (data.trialStatus === 'active' || data.trialStatus === 'expired');
+      const periodKey = `${isTrial ? 'trial' : 'sub'}_${Math.floor(access.expiresAtMs / 1000)}`;
+      const sentReminders = Array.isArray(data.sentReminders) ? [...(data.sentReminders as string[])] : [];
+      const due = getDueReminderThresholds({
+        expiresAtMs: access.expiresAtMs,
+        nowMs,
+        sentReminders,
+        periodKey,
+      });
+
+      if (due.length === 0) continue;
+
+      for (const threshold of due) {
+        const key = `${periodKey}:d${threshold}`;
+        sentReminders.push(key);
+        const notifId = `notif_rem_${merchantId.slice(0, 8)}_${threshold}_${crypto.randomBytes(3).toString('hex')}`;
+        const title =
+          threshold === 0
+            ? (isTrial ? 'Votre période d’essai gratuite est terminée' : 'Votre abonnement a expiré')
+            : threshold === 3
+              ? (isTrial ? 'Plus que 3 jours d’essai gratuit' : 'Abonnement expire dans 3 jours')
+              : (isTrial ? 'Plus que 7 jours d’essai gratuit' : 'Abonnement expire dans 7 jours');
+        const body =
+          threshold === 0
+            ? 'Votre boutique est temporairement masquée. Rendez-vous dans Profil → Mon abonnement pour activer ou renouveler (5 000 FCFA / 30 jours).'
+            : `Renouvelez votre abonnement dans Profil → Mon abonnement avant le ${new Date(access.expiresAtMs).toLocaleDateString('fr-FR')} pour garder votre boutique active.`;
+
+        await adminDb.collection('notifications').doc(notifId).set({
+          id: notifId,
+          recipientId: merchantId,
+          title,
+          body,
+          type: 'system',
+          linkTab: 'profil',
+          read: false,
+          createdAt: nowTs,
+        });
+      }
+
+      await docSnap.ref.update({
+        sentReminders: sentReminders.slice(-40),
+        updatedAt: nowTs,
+      });
+    }
+  } catch (err) {
+    // Non-fatal in preview when IAM role is not yet granted
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes('PERMISSION_DENIED') && !msg.includes('Could not load the default credentials')) {
+      console.warn('Subscription reminder worker:', msg);
+    }
+  }
+}
 
 const server = http.createServer(app);
 
@@ -821,6 +2105,9 @@ wss.on('connection', (ws) => {
 });
 
 async function startServer() {
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Route API introuvable' });
+  });
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -829,9 +2116,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use('/api', (_req: Request, res: Response) => {
-      res.status(404).json({ error: 'Route API introuvable' });
-    });
     const distDir = path.resolve(ROOT_DIR, 'dist');
     const distAssetsDir = path.resolve(distDir, 'assets');
     app.use(express.static(distDir));
@@ -853,6 +2137,15 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`SHOP CONNECT server listening on http://0.0.0.0:${PORT}`);
+    setTimeout(() => {
+      void runSubscriptionRemindersAndExpiry();
+    }, 15_000);
+    const interval = setInterval(() => {
+      void runSubscriptionRemindersAndExpiry();
+    }, 6 * 60 * 60 * 1000);
+    if (typeof interval.unref === 'function') {
+      interval.unref();
+    }
   });
 }
 

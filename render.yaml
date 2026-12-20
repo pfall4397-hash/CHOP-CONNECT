@@ -17,3 +17,13 @@ services:
         sync: false
       - key: APP_URL
         sync: false
+      - key: WAVE_SUCCESS_URL
+        sync: false
+      - key: WAVE_ERROR_URL
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIRESTORE_DATABASE_ID
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false

@@ -47,6 +47,7 @@ import type {
   CartItem,
   Conversation,
   MainTab,
+  MerchantSubscriptionSummary,
   NotificationItem,
   Order,
   Product,
@@ -67,6 +68,7 @@ import {
 } from '../utils/format';
 import { useRealtimeSocket } from '../hooks/useRealtimeSocket';
 import type { SocketSignalEvent } from '../hooks/useRealtimeSocket';
+import { loadOrInitializeMerchantSubscriptionClient } from '../utils/subscriptionClient';
 
 function getTimestampMs(val: unknown): number {
   if (!val) return 0;
@@ -152,6 +154,13 @@ interface AppContextValue {
   toggleFollowShop: (shop: Shop) => Promise<void>;
   seedDemoCatalogInFirestore: () => Promise<void>;
   commissionRate: number;
+  merchantSubscription: MerchantSubscriptionSummary | null;
+  merchantSubscriptionLoading: boolean;
+  merchantSubscriptionError: string | null;
+  refreshMerchantSubscription: () => Promise<void>;
+  profileSubTabRequest: 'subscription' | null;
+  clearProfileSubTabRequest: () => void;
+  openSubscriptionTab: () => void;
   isSocketConnected: boolean;
   onlineUserIds: string[];
   sendSignal: (payload: Record<string, unknown>) => boolean;
@@ -223,6 +232,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isAdminFlag, setIsAdminFlag] = useState(false);
   const [storedFiles, setStoredFiles] = useState<StoredMediaFile[]>([]);
+  const [merchantSubscription, setMerchantSubscription] = useState<MerchantSubscriptionSummary | null>(null);
+  const [merchantSubscriptionLoading, setMerchantSubscriptionLoading] = useState(false);
+  const [merchantSubscriptionError, setMerchantSubscriptionError] = useState<string | null>(null);
+  const [profileSubTabRequest, setProfileSubTabRequest] = useState<'subscription' | null>(null);
+
+  const clearProfileSubTabRequest = useCallback(() => {
+    setProfileSubTabRequest(null);
+  }, []);
+
+  const openSubscriptionTab = useCallback(() => {
+    setProfileSubTabRequest('subscription');
+    setActiveTab('profil');
+  }, []);
+
+  const refreshMerchantSubscription = useCallback(async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified) {
+      return;
+    }
+    if (userProfile?.role !== 'merchant') {
+      setMerchantSubscription(null);
+      setMerchantSubscriptionError(null);
+      return;
+    }
+    setMerchantSubscriptionLoading(true);
+    try {
+      const summary = await loadOrInitializeMerchantSubscriptionClient(db, currentUser.uid);
+      setMerchantSubscriptionError(null);
+      setMerchantSubscription(summary);
+    } catch (err) {
+      setMerchantSubscription(null);
+      setMerchantSubscriptionError(
+        getFriendlyErrorMessage(err, 'Impossible de charger ou initialiser votre essai gratuit.'),
+      );
+      logFirestoreError(err, OperationType.WRITE, `merchantSubscriptions/${currentUser.uid}`);
+    } finally {
+      setMerchantSubscriptionLoading(false);
+    }
+  }, [userProfile?.role]);
 
   const DEFAULT_PREFS: UserPreferences = {
     defaultPaymentMethod: 'wave',
@@ -310,6 +358,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState({}, '', nextUrl);
     }
+    const subscriptionReturn = params.get('subscription');
+    if (subscriptionReturn === 'success' || subscriptionReturn === 'error') {
+      setProfileSubTabRequest('subscription');
+      setActiveTab('profil');
+    }
   }, [notifyToast]);
 
   const toggleTheme = useCallback(() => {
@@ -343,6 +396,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setConversations([]);
       setNotifications([]);
       setActiveConversationId(null);
+      setMerchantSubscription(null);
+      setMerchantSubscriptionError(null);
       return;
     }
 
@@ -454,6 +509,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     return unsub;
   }, [syncAuthenticatedUser]);
+
+  // Auto-initialize / refresh 7-day free trial and subscription state for verified merchants
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || userProfile?.role !== 'merchant') {
+      setMerchantSubscription(null);
+      setMerchantSubscriptionError(null);
+      return;
+    }
+    if (!hasApiBackend()) return;
+    void refreshMerchantSubscription();
+  }, [authReady, firebaseUser, userProfile?.role, refreshMerchantSubscription]);
 
   // Helper: attach an indexed snapshot query with automatic fallback if composite index isn't deployed yet
   const subscribeWithIndexFallback = useCallback(
@@ -1891,6 +1957,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toggleFollowShop,
     seedDemoCatalogInFirestore,
     commissionRate,
+    merchantSubscription,
+    merchantSubscriptionLoading,
+    merchantSubscriptionError,
+    refreshMerchantSubscription,
+    profileSubTabRequest,
+    clearProfileSubTabRequest,
+    openSubscriptionTab,
     isSocketConnected,
     onlineUserIds,
     sendSignal,
