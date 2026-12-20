@@ -284,9 +284,13 @@ const firebaseAdminApp = FIREBASE_PROJECT_ID
       ? getApp()
       : initializeApp({
           projectId: FIREBASE_PROJECT_ID,
-          credential: serviceAccountPath
-            ? cert(JSON.parse(fs.readFileSync(serviceAccountPath, 'utf8')))
-            : undefined,
+          ...(serviceAccountPath
+            ? {
+                credential: cert(
+                  JSON.parse(fs.readFileSync(serviceAccountPath, 'utf8'))
+                ),
+              }
+            : {}),
         }))
   : null;
 
