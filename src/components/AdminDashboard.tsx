@@ -33,7 +33,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
-import { db, logFirestoreError, OperationType } from '../firebase';
+import { auth, db, logFirestoreError, OperationType } from '../firebase';
 import type { Order, ReportRecord, RoleChangeRequest, Shop, UserProfile } from '../types/shopconnect';
 import {
   clampStr,
@@ -133,6 +133,39 @@ export function AdminDashboard() {
   const [loadingMoreKey, setLoadingMoreKey] = useState<PaginatedCollection | null>(null);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
+  const [firestoreCheck, setFirestoreCheck] = useState<{
+    httpStatus: number | null;
+    json: unknown;
+  } | null>(null);
+  const [checkingFirestore, setCheckingFirestore] = useState(false);
+
+  const runFirestoreCheck = useCallback(async () => {
+    if (!isAdmin) return;
+    setCheckingFirestore(true);
+    try {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        setFirestoreCheck({ httpStatus: null, json: null });
+        return;
+      }
+
+      const token = await currentUser.getIdToken();
+      const response = await fetch('https://chop-connect-payment.onrender.com/api/admin/firestore-check', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      let json: unknown = null;
+      try {
+        json = await response.json();
+      } catch {
+        json = null;
+      }
+      setFirestoreCheck({ httpStatus: response.status, json });
+    } catch {
+      setFirestoreCheck({ httpStatus: null, json: null });
+    } finally {
+      setCheckingFirestore(false);
+    }
+  }, [isAdmin]);
 
   useEffect(() => {
     setRatePercent(String(Math.round(commissionRate * 100)));
@@ -582,6 +615,34 @@ export function AdminDashboard() {
               <p className="text-xs text-slate-500">Paiements enregistrés</p>
               <p className="text-lg sm:text-xl font-mono-num font-bold mt-1">{counts.payments}</p>
             </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 max-w-md space-y-3">
+            <h3 className="text-sm font-bold">Diagnostic Firestore</h3>
+            <button
+              type="button"
+              onClick={() => void runFirestoreCheck()}
+              disabled={checkingFirestore}
+              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              {checkingFirestore ? 'Vérification...' : 'Tester Firestore'}
+            </button>
+            {firestoreCheck && (
+              <dl className="space-y-2 text-xs">
+                <div>
+                  <dt className="font-semibold">Statut HTTP</dt>
+                  <dd>{firestoreCheck.httpStatus ?? 'indisponible'}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Résultat JSON</dt>
+                  <dd>
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-words">
+                      {JSON.stringify(firestoreCheck.json, null, 2)}
+                    </pre>
+                  </dd>
+                </div>
+              </dl>
+            )}
           </div>
 
           <form
