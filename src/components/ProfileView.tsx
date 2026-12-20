@@ -22,6 +22,7 @@ import {
   Phone,
   QrCode,
   MapPin,
+  ShieldCheck,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -41,6 +42,7 @@ import {
 } from '../utils/format';
 import { MerchantDashboard } from './MerchantDashboard';
 import { SubscriptionView } from './SubscriptionView';
+import { AdminDashboard } from './AdminDashboard';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
 import type { GeoCoords } from './ClientLocationQrCard';
 import {
@@ -85,7 +87,7 @@ export function ProfileView() {
     clearProfileSubTabRequest,
   } = useApp();
 
-  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'subscription' | 'upgrade' | 'notifications' | 'settings'>('orders');
+  const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'subscription' | 'upgrade' | 'admin' | 'notifications' | 'settings'>('orders');
   const [roleRequests, setRoleRequests] = useState<RoleChangeRequest[]>([]);
   const [requestShopName, setRequestShopName] = useState('');
   const [requestMotivation, setRequestMotivation] = useState('');
@@ -204,8 +206,10 @@ export function ProfileView() {
       setSubTab(canPublish ? 'merchant' : userProfile.role === 'courier' ? 'courier' : 'account');
     } else if (subTab === 'upgrade' && userProfile.role !== 'client') {
       setSubTab(canPublish ? 'merchant' : 'account');
+    } else if (subTab === 'admin' && !isAdmin) {
+      setSubTab(canPublish ? 'merchant' : canBuy ? 'orders' : 'account');
     }
-  }, [subTab, canPublish, canBuy, userProfile]);
+  }, [subTab, canPublish, canBuy, isAdmin, userProfile]);
 
   const rawAccountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
   useEffect(() => {
@@ -653,6 +657,20 @@ export function ProfileView() {
                 (Essai {merchantSubscription.access.daysRemaining}j)
               </span>
             )}
+          </button>
+        )}
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setSubTab('admin')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              subTab === 'admin'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            Administration
           </button>
         )}
         <button
@@ -1141,6 +1159,7 @@ export function ProfileView() {
 
       {subTab === 'merchant' && canPublish && <MerchantDashboard />}
       {subTab === 'subscription' && userProfile?.role === 'merchant' && <SubscriptionView />}
+      {subTab === 'admin' && isAdmin && <AdminDashboard />}
 
       {subTab === 'upgrade' && userProfile?.role === 'client' && (
         <div className="max-w-2xl space-y-5">
