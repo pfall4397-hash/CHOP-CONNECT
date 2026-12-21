@@ -26,7 +26,11 @@ export function buildClientLocationUrl(params: {
   return `https://maps.google.com/?q=${encodeURIComponent(textQuery)}`;
 }
 
-export function requestBrowserLocation(): Promise<GeoCoords> {
+export function requestBrowserLocation(options?: {
+  timeout?: number;
+  maximumAge?: number;
+  enableHighAccuracy?: boolean;
+}): Promise<GeoCoords> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       reject(new Error('La géolocalisation n’est pas prise en charge par ce navigateur.'));
@@ -48,7 +52,11 @@ export function requestBrowserLocation(): Promise<GeoCoords> {
           reject(new Error('Position GPS temporairement indisponible.'));
         }
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+      {
+        enableHighAccuracy: options?.enableHighAccuracy ?? true,
+        timeout: options?.timeout ?? 12000,
+        maximumAge: options?.maximumAge ?? 60000,
+      },
     );
   });
 }

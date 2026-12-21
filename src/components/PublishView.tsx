@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   ImagePlus,
@@ -12,31 +13,30 @@ import {
   StopCircle,
   ChevronDown,
   ChevronUp,
-  FolderOpen,
-  Upload,
+  ChevronLeft,
+  ChevronRight,
   Link2,
-  Mic,
   CreditCard,
   AlertCircle,
   RefreshCw,
+  Loader2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
 import { PRODUCT_CATEGORIES } from '../types/shopconnect';
-import type { Product, ProductCategory, StoredMediaFile } from '../types/shopconnect';
+import type { Product, ProductCategory } from '../types/shopconnect';
 import {
   clampStr,
   DEFAULT_PRODUCT_PLACEHOLDER,
   DEFAULT_SHOP_PLACEHOLDER,
-  formatFileSize,
   formatXOF,
   getFriendlyErrorMessage,
-  hasApiBackend,
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
-import { getClientFreeCloudProviderLabel } from '../utils/freeStorage';
 import { getMediaErrorMessage, getSupportedVideoMimeType, requestMediaStream } from '../utils/mediaPermissions';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
 
@@ -51,8 +51,6 @@ export function PublishView() {
     setActiveTab,
     setIsAuthModalOpen,
     uploadMediaFile,
-    storedFiles,
-    deleteStoredFile,
     merchantSubscription,
     merchantSubscriptionLoading,
     merchantSubscriptionError,
@@ -124,7 +122,9 @@ export function PublishView() {
   const [mediaLinkDraft, setMediaLinkDraft] = useState('');
   const [submittingProduct, setSubmittingProduct] = useState(false);
   const [catalogExpanded, setCatalogExpanded] = useState(false);
-  const [storageExpanded, setStorageExpanded] = useState(false);
+  const [showLinkInput, setShowLinkInput] = useState(false);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [previewZoomed, setPreviewZoomed] = useState(false);
 
   // Camera & Video Recorder State
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -167,6 +167,35 @@ export function PublishView() {
       videoPreviewRef.current.play().catch(() => {});
     }
   }, [cameraOpen]);
+
+  useEffect(() => {
+    if (previewIndex === null) {
+      setPreviewZoomed(false);
+      return;
+    }
+    if (previewIndex >= imageUrls.length) {
+      setPreviewIndex(imageUrls.length > 0 ? imageUrls.length - 1 : null);
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewIndex(null);
+      } else if (e.key === 'ArrowLeft' && imageUrls.length > 1) {
+        setPreviewZoomed(false);
+        setPreviewIndex((prev) => (prev === null ? null : (prev - 1 + imageUrls.length) % imageUrls.length));
+      } else if (e.key === 'ArrowRight' && imageUrls.length > 1) {
+        setPreviewZoomed(false);
+        setPreviewIndex((prev) => (prev === null ? null : (prev + 1) % imageUrls.length));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [previewIndex, imageUrls.length]);
 
   const openCamera = async (withAudio = false): Promise<MediaStream | null> => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -389,6 +418,7 @@ export function PublishView() {
     if (isAudioLink) {
       setAudioUrl(trimmed);
       setMediaLinkDraft('');
+      setShowLinkInput(false);
       notifyToast('Lien audio ajouté à la publication', 'success');
       return;
     }
@@ -399,6 +429,7 @@ export function PublishView() {
         setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
       }
       setMediaLinkDraft('');
+      setShowLinkInput(false);
       notifyToast('Lien vidéo ajouté à la publication', 'success');
       return;
     }
@@ -409,6 +440,7 @@ export function PublishView() {
     if (!videoUrl) setMediaType('image');
     appendProductImages([trimmed]);
     setMediaLinkDraft('');
+    setShowLinkInput(false);
     notifyToast(`Photo ajoutée (${Math.min(3, imageUrls.length + 1)}/3)`, 'success');
   };
 
@@ -494,6 +526,8 @@ export function PublishView() {
     setImageUrls([]);
     setVideoUrl('');
     setAudioUrl('');
+    setMediaLinkDraft('');
+    setShowLinkInput(false);
   };
 
   const handlePublishProduct = async (e: React.FormEvent) => {
@@ -886,50 +920,59 @@ export function PublishView() {
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Product & Video Studio Form */}
-      <section className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
-        <div className="flex items-center justify-between">
+    <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Streamlined Product & Video Publishing Form */}
+      <section className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-7 space-y-6">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <PackagePlus className="w-5 h-5 text-emerald-600" />
-              {editingId ? 'Modifier le produit' : 'Publier un produit ou une vidéo'}
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <PackagePlus className="w-5 h-5 text-emerald-600 shrink-0" />
+              {editingId ? 'Modifier le produit' : 'Publier un produit'}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Boutique : {myShop.name}
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Boutique : <span className="font-medium text-slate-700 dark:text-slate-300">{myShop.name}</span>
             </p>
           </div>
           {editingId && (
             <button
               type="button"
               onClick={resetForm}
-              className="text-xs text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 shrink-0"
             >
               <X className="w-3.5 h-3.5" /> Annuler
             </button>
           )}
         </div>
 
-        {/* Media Capture Controls */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Photos de la publication (jusqu’à 3 photos)</span>
-            <span className="font-mono-num font-semibold">{imageUrls.length}/3</span>
+        {/* Step 1: Media */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Photos ou vidéo
+            </span>
+            <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+              {imageUrls.length}/3 photos
+            </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+
+          <div className="grid grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => openCamera(false)}
-              disabled={imageUrls.length >= 3}
-              className="h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              disabled={imageUrls.length >= 3 || uploadingMedia}
+              className="min-h-[46px] px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:bg-emerald-50 hover:border-emerald-300 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap"
             >
-              <Camera className="w-4 h-4 text-emerald-600" />
-              Prendre photo
+              <Camera className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Photo</span>
             </button>
 
-            <label className={`h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 ${imageUrls.length >= 3 ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}>
-              <ImagePlus className="w-4 h-4 text-emerald-600" />
-              Galerie (max 3)
+            <label
+              className={`min-h-[46px] px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:bg-emerald-50 hover:border-emerald-300 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                imageUrls.length >= 3 || uploadingMedia ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+              }`}
+            >
+              <ImagePlus className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Galerie</span>
               <input
                 type="file"
                 accept="image/*"
@@ -939,9 +982,13 @@ export function PublishView() {
               />
             </label>
 
-            <label className="h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 cursor-pointer">
-              <Video className="w-4 h-4 text-emerald-600" />
-              Vidéo (max 15 Mo)
+            <label
+              className={`min-h-[46px] px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:bg-emerald-50 hover:border-emerald-300 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                uploadingMedia ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+              }`}
+            >
+              <Video className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Vidéo</span>
               <input
                 type="file"
                 accept="video/*"
@@ -950,12 +997,28 @@ export function PublishView() {
               />
             </label>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Formats acceptés : photos JPG/PNG/WebP et vidéos MP4/WebM/MOV.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-2 pt-1">
-            <div className="relative flex-1">
-              <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>JPG, PNG, WebP ou vidéo MP4/WebM (max 15 Mo)</span>
+            <button
+              type="button"
+              onClick={() => setShowLinkInput((prev) => !prev)}
+              className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              {showLinkInput ? 'Masquer le lien' : 'Ajouter un lien HTTPS'}
+            </button>
+          </div>
+
+          {uploadingMedia && (
+            <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 pt-0.5">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Ajout du média en cours...</span>
+            </div>
+          )}
+
+          {showLinkInput && (
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
               <input
                 type="url"
                 value={mediaLinkDraft}
@@ -966,151 +1029,275 @@ export function PublishView() {
                     handleAddDirectMediaLink();
                   }
                 }}
-                placeholder="Ou coller un lien HTTPS direct (photo, vidéo ou audio)..."
-                className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                placeholder="https://exemple.com/photo.jpg ou vidéo.mp4"
+                className="flex-1 px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
               />
+              <button
+                type="button"
+                onClick={handleAddDirectMediaLink}
+                disabled={!mediaLinkDraft.trim()}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-40 shrink-0 whitespace-nowrap"
+              >
+                Ajouter
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleAddDirectMediaLink}
-              disabled={!mediaLinkDraft.trim()}
-              className="min-h-[36px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0"
-            >
-              Ajouter le lien
-            </button>
-          </div>
+          )}
+
+          {cameraOpen && (
+            <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black space-y-2 p-2">
+              <video ref={videoPreviewRef} autoPlay muted playsInline className="w-full max-h-72 object-cover rounded-xl" />
+              <div className="flex flex-wrap items-center justify-center gap-2 py-1">
+                <button
+                  type="button"
+                  onClick={capturePhoto}
+                  disabled={uploadingMedia}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Camera className="w-4 h-4" />
+                  Capturer
+                </button>
+                {!recordingVideo ? (
+                  <button
+                    type="button"
+                    onClick={startVideoRecording}
+                    className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Video className="w-4 h-4" />
+                    Filmer
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={stopVideoRecording}
+                    className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <StopCircle className="w-4 h-4" />
+                    Arrêter
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold"
+                >
+                  Fermer
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(imageUrls.length > 0 || videoUrl || audioUrl) && (
+            <div className="space-y-2.5 pt-1">
+              {videoUrl && (
+                <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 aspect-[16/10]">
+                  <ProductMediaCarousel
+                    title={title || 'Aperçu du produit'}
+                    mediaType={mediaType}
+                    imageUrl={imageUrls[0] || DEFAULT_PRODUCT_PLACEHOLDER}
+                    imageUrls={imageUrls}
+                    videoUrl={videoUrl}
+                    audioUrl={audioUrl}
+                  />
+                </div>
+              )}
+
+              {imageUrls.length > 0 && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  {imageUrls.map((url, idx) => (
+                    <div
+                      key={`${url}_${idx}`}
+                      className="relative group aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewZoomed(false);
+                          setPreviewIndex(idx);
+                        }}
+                        aria-label={`Afficher la photo ${idx + 1} en plein écran`}
+                        title="Afficher en plein écran"
+                        className="w-full h-full block cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      >
+                        <img
+                          src={resolveMediaUrl(url, DEFAULT_PRODUCT_PLACEHOLDER)}
+                          alt={`Photo ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
+                              target.src = DEFAULT_PRODUCT_PLACEHOLDER;
+                            }
+                          }}
+                          className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                        />
+                      </button>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </span>
+                      {idx === 0 && (
+                        <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-white text-[10px] font-medium">
+                          Principale
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removePhotoAt(idx);
+                        }}
+                        aria-label={`Retirer la photo ${idx + 1}`}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 hover:bg-rose-600 text-white flex items-center justify-center transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {previewIndex !== null &&
+                imageUrls[previewIndex] &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`Photo ${previewIndex + 1} en plein écran`}
+                    onClick={() => setPreviewIndex(null)}
+                    className="fixed inset-0 z-[100] bg-black flex flex-col"
+                  >
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-black/70 border-b border-white/10 text-white shrink-0"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold truncate">
+                          {title.trim() || `Photo ${previewIndex + 1}`}
+                        </p>
+                        <p className="text-xs text-white/70 font-mono-num">
+                          Photo {previewIndex + 1} / {imageUrls.length}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewZoomed((prev) => !prev)}
+                          aria-label={previewZoomed ? 'Réduire le zoom' : 'Zoomer'}
+                          className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          {previewZoomed ? <ZoomOut className="w-4 h-4" /> : <ZoomIn className="w-4 h-4" />}
+                          <span className="hidden sm:inline">{previewZoomed ? 'Vue normale' : 'Zoomer'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewIndex(null)}
+                          aria-label="Fermer le plein écran"
+                          className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white"
+                        >
+                          <X className="w-5 h-5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="relative flex-1 min-h-0 flex items-center justify-center p-1 sm:p-3 overflow-auto">
+                      <img
+                        src={resolveMediaUrl(imageUrls[previewIndex], DEFAULT_PRODUCT_PLACEHOLDER)}
+                        alt={`Photo ${previewIndex + 1}`}
+                        referrerPolicy="no-referrer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPreviewZoomed((prev) => !prev);
+                        }}
+                        className={`select-none transition-transform duration-200 ${
+                          previewZoomed
+                            ? 'max-w-none max-h-none w-[150vw] sm:w-[1300px] object-contain cursor-zoom-out'
+                            : 'w-full h-full max-w-full max-h-full object-contain cursor-zoom-in'
+                        }`}
+                      />
+
+                      {imageUrls.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPreviewZoomed(false);
+                              setPreviewIndex((prev) =>
+                                prev === null ? null : (prev - 1 + imageUrls.length) % imageUrls.length,
+                              );
+                            }}
+                            aria-label="Photo précédente"
+                            className="fixed left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-black/65 hover:bg-black/85 text-white border border-white/15"
+                          >
+                            <ChevronLeft className="w-6 h-6" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPreviewZoomed(false);
+                              setPreviewIndex((prev) =>
+                                prev === null ? null : (prev + 1) % imageUrls.length,
+                              );
+                            }}
+                            aria-label="Photo suivante"
+                            className="fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-black/65 hover:bg-black/85 text-white border border-white/15"
+                          >
+                            <ChevronRight className="w-6 h-6" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>,
+                  document.body,
+                )}
+
+              {videoUrl && (
+                <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                  <span>Vidéo jointe</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoUrl('');
+                      setMediaType('image');
+                      if (imageUrls.length === 1 && imageUrls[0] === DEFAULT_PRODUCT_PLACEHOLDER) {
+                        setImageUrls([]);
+                      }
+                    }}
+                    className="text-rose-600 hover:underline font-medium inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Retirer la vidéo
+                  </button>
+                </div>
+              )}
+
+              {audioUrl && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs">
+                  <audio src={resolveMediaUrl(audioUrl, '')} controls preload="metadata" className="h-8 w-full sm:flex-1" />
+                  <button
+                    type="button"
+                    onClick={() => setAudioUrl('')}
+                    className="text-rose-600 hover:underline font-medium inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Retirer l’audio
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {cameraOpen && (
-          <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black space-y-2 p-2">
-            <video ref={videoPreviewRef} autoPlay muted playsInline className="w-full max-h-72 object-cover rounded-xl" />
-            <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 py-1">
-              <button
-                type="button"
-                onClick={capturePhoto}
-                disabled={uploadingMedia}
-                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <Camera className="w-4 h-4" />
-                Capturer photo
-              </button>
-              {!recordingVideo ? (
-                <button
-                  type="button"
-                  onClick={startVideoRecording}
-                  className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <Video className="w-4 h-4" />
-                  Filmer vidéo
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={stopVideoRecording}
-                  className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <StopCircle className="w-4 h-4" />
-                  Arrêter et enregistrer
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold"
-              >
-                Fermer
-              </button>
-            </div>
-          </div>
-        )}
+        <hr className="border-slate-100 dark:border-slate-800" />
 
-        {(imageUrls.length > 0 || videoUrl || audioUrl) && (
-          <div className="space-y-3">
-            <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 aspect-[16/10]">
-              <ProductMediaCarousel
-                title={title || 'Aperçu du produit'}
-                mediaType={mediaType}
-                imageUrl={imageUrls[0] || DEFAULT_PRODUCT_PLACEHOLDER}
-                imageUrls={imageUrls}
-                videoUrl={videoUrl}
-                audioUrl={audioUrl}
-              />
-            </div>
-
-            {imageUrls.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {imageUrls.map((url, idx) => (
-                  <div
-                    key={`${url}_${idx}`}
-                    className="relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
-                  >
-                    <img
-                      src={resolveMediaUrl(url, DEFAULT_PRODUCT_PLACEHOLDER)}
-                      alt={`Photo ${idx + 1}`}
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        const target = e.currentTarget;
-                        if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
-                          target.src = DEFAULT_PRODUCT_PLACEHOLDER;
-                        }
-                      }}
-                      className="w-full h-full object-cover"
-                    />
-                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-white text-[10px] font-mono-num">
-                      {idx === 0 ? 'Principale' : `Photo ${idx + 1}`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removePhotoAt(idx)}
-                      aria-label={`Retirer la photo ${idx + 1}`}
-                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 hover:bg-rose-600 text-white flex items-center justify-center"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {videoUrl && (
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs">
-                <span className="text-slate-600 dark:text-slate-300 font-medium">
-                  Vidéo ajoutée à la publication
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVideoUrl('');
-                    setMediaType('image');
-                    if (imageUrls.length === 1 && imageUrls[0] === DEFAULT_PRODUCT_PLACEHOLDER) {
-                      setImageUrls([]);
-                    }
-                  }}
-                  className="text-rose-600 hover:underline font-semibold inline-flex items-center gap-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Retirer la vidéo
-                </button>
-              </div>
-            )}
-            {audioUrl && (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs">
-                <audio src={resolveMediaUrl(audioUrl, '')} controls preload="metadata" className="h-8 w-full sm:flex-1" />
-                <button
-                  type="button"
-                  onClick={() => setAudioUrl('')}
-                  className="text-rose-600 hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Retirer l’audio
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
+        {/* Step 2: Product Details */}
         <form onSubmit={handlePublishProduct} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Nom du produit
             </label>
             <input
@@ -1118,47 +1305,49 @@ export function PublishView() {
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ex : Ensemble Bazin Brodé Premium"
-              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              placeholder="Ex : Ensemble Bazin Brodé"
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Prix (FCFA)
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 required
                 min={100}
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
                 placeholder="25000"
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono-num"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 font-mono-num focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                Quantité en stock
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Stock
               </label>
               <input
                 type="number"
+                inputMode="numeric"
                 required
                 min={0}
                 value={stock}
                 onChange={(e) => setStock(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono-num"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono-num focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <div className="col-span-2 sm:col-span-1">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Catégorie
               </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ProductCategory)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
               >
                 {PRODUCT_CATEGORIES.map((c) => (
                   <option key={c} value={c}>{c}</option>
@@ -1168,255 +1357,118 @@ export function PublishView() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-              Description détaillée
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Description <span className="font-normal text-slate-400">(optionnel)</span>
             </label>
             <textarea
-              rows={3}
+              rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Tailles, matières, garantie, options de livraison..."
-              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              placeholder="Tailles, matières, livraison..."
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 resize-y"
             />
           </div>
 
           <button
             type="submit"
             disabled={submittingProduct || uploadingMedia}
-            className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+            className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
           >
-            <Check className="w-4 h-4" />
+            {submittingProduct ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Check className="w-4 h-4" />
+            )}
             {submittingProduct
               ? 'Enregistrement...'
               : editingId
-                ? 'Mettre à jour le produit'
-                : 'Publier sur SHOP CONNECT'}
+                ? 'Enregistrer les modifications'
+                : 'Publier le produit'}
           </button>
         </form>
       </section>
 
-      {/* Merchant's Compact Collapsible Catalogue & File Storage */}
-      <aside className="lg:col-span-4 space-y-4">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
+      {/* Merchant Catalogue */}
+      <aside className="lg:col-span-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
           <button
             type="button"
             onClick={() => setCatalogExpanded((prev) => !prev)}
             aria-expanded={catalogExpanded}
-            className="w-full flex items-center justify-between gap-3 text-left"
+            className="w-full flex items-center justify-between gap-3 text-left lg:pointer-events-none"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <Store className="w-4 h-4" />
-              </div>
+              <Store className="w-4 h-4 text-emerald-600 shrink-0" />
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  Catalogue ({myProducts.length})
+                  Mes produits ({myProducts.length})
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {myShop.name} · {catalogExpanded ? 'Réduire' : 'Voir mes articles'}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate lg:hidden">
+                  {catalogExpanded ? 'Réduire la liste' : 'Modifier ou supprimer'}
                 </p>
               </div>
             </div>
-            <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 lg:hidden">
               {catalogExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </span>
           </button>
 
-          {catalogExpanded && (
-            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-              {myProducts.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 py-3 text-center">
-                  Aucun produit publié pour le moment.
-                </p>
-              ) : (
-                <div className="max-h-72 overflow-y-auto pr-1 divide-y divide-slate-100 dark:divide-slate-800">
-                  {myProducts.map((p) => (
-                    <div key={p.id} className="py-2.5 flex items-center gap-2.5">
-                      <img
-                        src={resolveMediaUrl(p.imageUrl, DEFAULT_PRODUCT_PLACEHOLDER)}
-                        alt={p.title}
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          const target = e.currentTarget;
-                          if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
-                            target.src = DEFAULT_PRODUCT_PLACEHOLDER;
-                          }
-                        }}
-                        className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {p.title}
-                        </h4>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                          <span className="font-mono-num text-emerald-600 dark:text-emerald-400 font-semibold">
-                            {formatXOF(p.price)}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">Stock : {p.stock}</span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleEdit(p)}
-                          aria-label="Modifier"
-                          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteProduct(p.id)}
-                          aria-label="Supprimer"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+          <div className={`${catalogExpanded ? 'block' : 'hidden'} lg:block mt-3 pt-3 border-t border-slate-100 dark:border-slate-800`}>
+            {myProducts.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                Aucun produit publié pour le moment.
+              </p>
+            ) : (
+              <div className="max-h-[420px] overflow-y-auto pr-1 divide-y divide-slate-100 dark:divide-slate-800">
+                {myProducts.map((p) => (
+                  <div key={p.id} className="py-2.5 flex items-center gap-2.5">
+                    <img
+                      src={resolveMediaUrl(p.imageUrl, DEFAULT_PRODUCT_PLACEHOLDER)}
+                      alt={p.title}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const target = e.currentTarget;
+                        if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
+                          target.src = DEFAULT_PRODUCT_PLACEHOLDER;
+                        }
+                      }}
+                      className="w-11 h-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {p.title}
+                      </h4>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
+                        <span className="font-mono-num text-emerald-600 dark:text-emerald-400 font-semibold">
+                          {formatXOF(p.price)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">Stock : {p.stock}</span>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* File Storage Box */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4">
-          <button
-            type="button"
-            onClick={() => setStorageExpanded((prev) => !prev)}
-            aria-expanded={storageExpanded}
-            className="w-full flex items-center justify-between gap-3 text-left"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-                <FolderOpen className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  Stockage gratuit ({storedFiles.length})
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {getClientFreeCloudProviderLabel() || (hasApiBackend() ? 'Serveur local gratuit' : 'Lien HTTPS direct uniquement')} ·{' '}
-                  {formatFileSize(storedFiles.reduce((s, f) => s + f.size, 0))} ·{' '}
-                  {storageExpanded ? 'Réduire' : 'Gérer mes médias'}
-                </p>
-              </div>
-            </div>
-            <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
-              {storageExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-            </span>
-          </button>
-
-          {storageExpanded && (
-            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-              <label className="w-full h-9 px-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-2 cursor-pointer">
-                <Upload className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{uploadingMedia ? 'Envoi...' : 'Importer photo ou vidéo (15 Mo)'}</span>
-                <input
-                  type="file"
-                  accept="image/*,video/*"
-                  disabled={uploadingMedia}
-                  className="hidden"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    setUploadingMedia(true);
-                    try {
-                      await uploadMediaFile(file);
-                      notifyToast('Fichier enregistré dans le stockage', 'success');
-                    } catch (err) {
-                      notifyToast(getFriendlyErrorMessage(err, 'Erreur import fichier'), 'error');
-                    } finally {
-                      setUploadingMedia(false);
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </label>
-
-              {storedFiles.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 py-2 text-center">
-                  Aucun média importé pour le moment.
-                </p>
-              ) : (
-                <div className="max-h-64 overflow-y-auto pr-1 divide-y divide-slate-100 dark:divide-slate-800">
-                  {storedFiles.map((file: StoredMediaFile) => (
-                    <div key={file.name} className="py-2 flex items-center gap-2.5">
-                      {file.mediaType === 'image' ? (
-                        <img
-                          src={resolveMediaUrl(file.url, DEFAULT_PRODUCT_PLACEHOLDER)}
-                          alt={file.name}
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            const target = e.currentTarget;
-                            if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
-                              target.src = DEFAULT_PRODUCT_PLACEHOLDER;
-                            }
-                          }}
-                          className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0 uppercase">
-                          {file.mediaType === 'video' ? 'Vidéo' : 'Audio'}
-                        </div>
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                          {file.mediaType === 'image' ? 'Photo' : file.mediaType === 'video' ? 'Vidéo' : 'Audio'}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
-                          {formatFileSize(file.size)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {file.mediaType !== 'voice' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (file.mediaType === 'video') {
-                                setMediaType('video');
-                                setVideoUrl(file.url);
-                                if (imageUrls.length === 0) {
-                                  setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
-                                }
-                                notifyToast('Vidéo sélectionnée pour la publication', 'success');
-                              } else {
-                                if (imageUrls.length >= 3) {
-                                  notifyToast('Maximum 3 photos par publication.', 'info');
-                                  return;
-                                }
-                                if (!videoUrl) setMediaType('image');
-                                appendProductImages([file.url]);
-                                notifyToast('Photo ajoutée à la publication', 'success');
-                              }
-                            }}
-                            className="px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
-                          >
-                            Utiliser
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            deleteStoredFile(file.name).catch((err) => {
-                              notifyToast(getFriendlyErrorMessage(err, 'Erreur suppression'), 'error');
-                            });
-                          }}
-                          aria-label="Supprimer le fichier"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleEdit(p)}
+                        aria-label="Modifier"
+                        className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProduct(p.id)}
+                        aria-label="Supprimer"
+                        className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </aside>
     </div>

@@ -23,6 +23,7 @@ import {
   QrCode,
   MapPin,
   ShieldCheck,
+  MessageSquare,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -85,6 +86,10 @@ export function ProfileView() {
     merchantSubscription,
     profileSubTabRequest,
     clearProfileSubTabRequest,
+    notificationPermission,
+    notificationPrefs,
+    requestNotificationPermission,
+    updateNotificationPrefs,
   } = useApp();
 
   const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'subscription' | 'upgrade' | 'admin' | 'notifications' | 'settings'>('orders');
@@ -118,7 +123,7 @@ export function ProfileView() {
     microphone: 'unknown',
     geolocation: 'unknown',
   });
-  const [permBusy, setPermBusy] = useState<'all' | 'camera' | 'microphone' | 'geolocation' | null>(null);
+  const [permBusy, setPermBusy] = useState<'all' | 'camera' | 'microphone' | 'geolocation' | 'notifications' | null>(null);
 
   useEffect(() => {
     if (subTab !== 'settings') return;
@@ -1267,41 +1272,152 @@ export function ProfileView() {
       )}
 
       {subTab === 'notifications' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800">
-          {notifications.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">Aucune notification pour le moment.</div>
-          ) : (
-            notifications.map((n) => (
-              <div
-                key={n.id}
-                className={`flex items-start gap-2 p-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
-                  n.read ? 'opacity-70' : 'bg-emerald-50/40 dark:bg-emerald-950/20'
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Autorisation des notifications</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Recevez des alertes pour vos messages, commandes et nouveaux produits des boutiques suivies.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={permBusy !== null || notificationPermission === 'unsupported'}
+                onClick={async () => {
+                  setPermBusy('notifications');
+                  try {
+                    await requestNotificationPermission();
+                  } finally {
+                    setPermBusy(null);
+                  }
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold shrink-0 transition-colors disabled:opacity-50 ${
+                  notificationPermission === 'granted'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => markNotifRead(n.id, n.linkTab)}
-                  className="flex-1 min-w-0 text-left"
+                {permBusy === 'notifications'
+                  ? 'Activation...'
+                  : notificationPermission === 'granted'
+                    ? 'Notifications autorisées'
+                    : notificationPermission === 'denied'
+                      ? 'Notifications bloquées'
+                      : notificationPermission === 'unsupported'
+                        ? 'Indisponible'
+                        : 'Autoriser les notifications'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              {(
+                [
+                  {
+                    key: 'messages' as const,
+                    label: 'Messages',
+                    desc: 'Nouveaux messages reçus',
+                    icon: MessageSquare,
+                    enabled: notificationPrefs.messages,
+                  },
+                  {
+                    key: 'orders' as const,
+                    label: 'Commandes',
+                    desc: 'Nouvelles commandes et statuts',
+                    icon: ShoppingBag,
+                    enabled: notificationPrefs.orders,
+                  },
+                  {
+                    key: 'followedProducts' as const,
+                    label: 'Boutiques suivies',
+                    desc: 'Nouveau produit publié',
+                    icon: Store,
+                    enabled: notificationPrefs.followedProducts,
+                  },
+                ]
+              ).map((pref) => {
+                const Icon = pref.icon;
+                return (
+                  <button
+                    key={pref.key}
+                    type="button"
+                    aria-pressed={pref.enabled}
+                    onClick={() => updateNotificationPrefs({ [pref.key]: !pref.enabled })}
+                    className={`flex items-center justify-between gap-2.5 p-3 rounded-xl border text-left transition-colors ${
+                      pref.enabled
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          pref.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {pref.label}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {pref.desc}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                        pref.enabled
+                          ? 'bg-emerald-600 text-white'
+                          : 'border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
+                      }`}
+                    >
+                      {pref.enabled && <Check className="w-3 h-3" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800">
+            {notifications.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">Aucune notification pour le moment.</div>
+            ) : (
+              notifications.map((n) => (
+                <div
+                  key={n.id}
+                  className={`flex items-start gap-2 p-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                    n.read ? 'opacity-70' : 'bg-emerald-50/40 dark:bg-emerald-950/20'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{n.title}</p>
-                    <span className="text-[11px] text-slate-400 shrink-0">{formatRelativeDate(n.createdAt)}</span>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
-                </button>
-                <button
-                  type="button"
-                  disabled={deletingNotifId === n.id}
-                  onClick={() => void handleDeleteNotification(n.id)}
-                  aria-label="Supprimer la notification"
-                  title="Supprimer cette notification"
-                  className="p-2 -m-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors shrink-0 disabled:opacity-50"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))
-          )}
+                  <button
+                    type="button"
+                    onClick={() => markNotifRead(n.id, n.linkTab)}
+                    className="flex-1 min-w-0 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{n.title}</p>
+                      <span className="text-[11px] text-slate-400 shrink-0">{formatRelativeDate(n.createdAt)}</span>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingNotifId === n.id}
+                    onClick={() => void handleDeleteNotification(n.id)}
+                    aria-label="Supprimer la notification"
+                    title="Supprimer cette notification"
+                    className="p-2 -m-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors shrink-0 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 
@@ -1572,9 +1688,24 @@ export function ProfileView() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {(
                 [
+                  {
+                    id: 'notifications' as const,
+                    label: 'Notifications',
+                    desc: 'Messages, commandes & nouveaux produits suivis',
+                    icon: Bell,
+                    state: notificationPermission,
+                    onRequest: async () => {
+                      setPermBusy('notifications');
+                      try {
+                        await requestNotificationPermission();
+                      } finally {
+                        setPermBusy(null);
+                      }
+                    },
+                  },
                   {
                     id: 'camera' as const,
                     label: 'Caméra',

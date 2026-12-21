@@ -182,6 +182,39 @@ export function CartCheckoutDrawer() {
 
     setSubmitting(true);
     try {
+      // Automatically refresh GPS position when confirming and paying (non-blocking fallback if unavailable)
+      let effectiveCoords: GeoCoords | null = deliveryCoords;
+      setLocatingGps(true);
+      try {
+        const freshCoords = await requestBrowserLocation({
+          timeout: 6000,
+          maximumAge: 0,
+        });
+        if (
+          Number.isFinite(freshCoords.lat) &&
+          Number.isFinite(freshCoords.lng) &&
+          freshCoords.lat >= -90 &&
+          freshCoords.lat <= 90 &&
+          freshCoords.lng >= -180 &&
+          freshCoords.lng <= 180
+        ) {
+          effectiveCoords = freshCoords;
+          setDeliveryCoords(freshCoords);
+          try {
+            localStorage.setItem(
+              `shopconnect_client_geo_${firebaseUser.uid}`,
+              JSON.stringify(freshCoords),
+            );
+          } catch {
+            // ignore storage errors
+          }
+        }
+      } catch {
+        // Keep previously captured coordinates if GPS is denied/unavailable/timed out
+      } finally {
+        setLocatingGps(false);
+      }
+
       // Group cart items by shop so each independent merchant gets their own order
       const byShop = new Map<string, typeof cartItems>();
       for (const item of cartItems) {
@@ -400,7 +433,7 @@ export function CartCheckoutDrawer() {
           buyerPhone: cleanPhone,
           deliveryAddress: cleanAddr,
           deliveryCity: cleanCity,
-          ...(deliveryCoords ? { deliveryLat: deliveryCoords.lat, deliveryLng: deliveryCoords.lng } : {}),
+          ...(effectiveCoords ? { deliveryLat: effectiveCoords.lat, deliveryLng: effectiveCoords.lng } : {}),
           shopId,
           shopOwnerId,
           shopName: clampStr(shopName || 'Boutique', 80),
@@ -504,8 +537,8 @@ export function CartCheckoutDrawer() {
           paid: payData.status === 'succeeded',
           deliveryAddress: cleanAddr,
           deliveryCity: cleanCity,
-          deliveryLat: deliveryCoords?.lat,
-          deliveryLng: deliveryCoords?.lng,
+          deliveryLat: effectiveCoords?.lat,
+          deliveryLng: effectiveCoords?.lng,
         });
         }
       } catch (loopErr) {
@@ -875,13 +908,13 @@ export function CartCheckoutDrawer() {
                     <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span className="truncate">
                       {deliveryCoords
-                        ? `GPS capturé (${deliveryCoords.lat.toFixed(4)}, ${deliveryCoords.lng.toFixed(4)})`
-                        : 'Partagez votre position GPS pour générer le QR livreur'}
+                        ? `GPS (${deliveryCoords.lat.toFixed(4)}, ${deliveryCoords.lng.toFixed(4)}) · actualisé au paiement`
+                        : 'GPS actualisé automatiquement lors du paiement'}
                     </span>
                   </div>
                   <button
                     type="button"
-                    disabled={locatingGps}
+                    disabled={locatingGps || submitting}
                     onClick={async () => {
                       setLocatingGps(true);
                       try {
@@ -1003,7 +1036,11 @@ export function CartCheckoutDrawer() {
               disabled={submitting}
               className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors disabled:opacity-60"
             >
-              {submitting ? 'Confirmation en cours...' : `Confirmer et payer ${formatXOF(totalAmount)}`}
+              {locatingGps && submitting
+                ? 'Actualisation GPS...'
+                : submitting
+                  ? 'Confirmation en cours...'
+                  : `Confirmer et payer ${formatXOF(totalAmount)}`}
             </button>
           </div>
         )}

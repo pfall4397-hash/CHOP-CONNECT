@@ -61,6 +61,7 @@ import {
   clampStr,
   DEFAULT_SHOP_PLACEHOLDER,
   DEMO_SHOP_IDS,
+  formatXOF,
   getApiUrl,
   getFriendlyErrorMessage,
   hasApiBackend,
@@ -69,6 +70,18 @@ import {
 import { useRealtimeSocket } from '../hooks/useRealtimeSocket';
 import type { SocketSignalEvent } from '../hooks/useRealtimeSocket';
 import { loadOrInitializeMerchantSubscriptionClient } from '../utils/subscriptionClient';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  getNotificationPermissionState,
+  loadNotificationPrefs,
+  loadSeenProductIds,
+  requestBrowserNotificationPermission,
+  saveNotificationPrefs,
+  saveSeenProductIds,
+  showBrowserNotification,
+  type NotificationCategoryPrefs,
+} from '../utils/browserNotifications';
+import type { PermissionStatusState } from '../utils/mediaPermissions';
 
 function getTimestampMs(val: unknown): number {
   if (!val) return 0;
@@ -165,6 +178,10 @@ interface AppContextValue {
   onlineUserIds: string[];
   sendSignal: (payload: Record<string, unknown>) => boolean;
   subscribeSignal: (cb: (ev: SocketSignalEvent) => void) => () => void;
+  notificationPermission: PermissionStatusState;
+  notificationPrefs: NotificationCategoryPrefs;
+  requestNotificationPermission: () => Promise<PermissionStatusState>;
+  updateNotificationPrefs: (patch: Partial<NotificationCategoryPrefs>) => void;
   notifyToast: (title: string, tone?: 'success' | 'error' | 'info') => void;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
@@ -216,6 +233,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const courierOrdersFallbackRef = React.useRef(false);
   const pendingFollowsRef = React.useRef<Set<string>>(new Set());
   const pendingLikesRef = React.useRef<Set<string>>(new Set());
+  const [notificationPermission, setNotificationPermission] = useState<PermissionStatusState>(() =>
+    getNotificationPermissionState(),
+  );
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationCategoryPrefs>(() =>
+    DEFAULT_NOTIFICATION_PREFS,
+  );
+  const notificationPrefsRef = React.useRef<NotificationCategoryPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const activeTabRef = React.useRef<MainTab>(activeTab);
+  const followedShopIdsRef = React.useRef<Set<string>>(followedShopIds);
+  const firebaseUserRef = React.useRef<User | null>(firebaseUser);
+  const hydratedNotifIdsRef = React.useRef<Set<string> | null>(null);
+  const hydratedConvVersionsRef = React.useRef<Map<string, string> | null>(null);
+  const seenFollowedProdIdsRef = React.useRef<Set<string> | null>(null);
+  const seenProdUidRef = React.useRef<string | null>(null);
+  const publicProductsRef = React.useRef<Product[]>([]);
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem('shopconnect_cart');
@@ -317,6 +349,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3800);
   }, []);
+
+  const notifyToastRef = React.useRef(notifyToast);
+  useEffect(() => {
+    notifyToastRef.current = notifyToast;
+  }, [notifyToast]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    followedShopIdsRef.current = followedShopIds;
+  }, [followedShopIds]);
+
+  useEffect(() => {
+    firebaseUserRef.current = firebaseUser;
+  }, [firebaseUser]);
+
+  useEffect(() => {
+    notificationPrefsRef.current = notificationPrefs;
+  }, [notificationPrefs]);
+
+  useEffect(() => {
+    setNotificationPermission(getNotificationPermissionState());
+    const nextPrefs = loadNotificationPrefs(firebaseUser?.uid);
+    setNotificationPrefs(nextPrefs);
+    notificationPrefsRef.current = nextPrefs;
+
+    hydratedNotifIdsRef.current = null;
+    hydratedConvVersionsRef.current = null;
+    if (firebaseUser?.uid) {
+      seenProdUidRef.current = firebaseUser.uid;
+      const stored = loadSeenProductIds(firebaseUser.uid);
+      if (publicProductsRef.current.length > 0) {
+        for (const p of publicProductsRef.current) stored.add(p.id);
+        saveSeenProductIds(firebaseUser.uid, stored);
+      }
+      seenFollowedProdIdsRef.current = stored;
+    } else {
+      seenProdUidRef.current = null;
+      seenFollowedProdIdsRef.current = null;
+    }
+  }, [firebaseUser?.uid]);
+
+  const requestNotificationPermission = useCallback(async (): Promise<PermissionStatusState> => {
+    const res = await requestBrowserNotificationPermission();
+    setNotificationPermission(res.state);
+    if (res.state === 'granted') {
+      notifyToast('Notifications autorisées (messages, commandes et nouveaux produits suivis) !', 'success');
+    } else if (res.message) {
+      notifyToast(res.message, res.state === 'denied' ? 'error' : 'info');
+    }
+    return res.state;
+  }, [notifyToast]);
+
+  const updateNotificationPrefs = useCallback(
+    (patch: Partial<NotificationCategoryPrefs>) => {
+      setNotificationPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        notificationPrefsRef.current = next;
+        saveNotificationPrefs(firebaseUser?.uid, next);
+        return next;
+      });
+    },
+    [firebaseUser?.uid],
+  );
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -606,9 +704,66 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (snap, usedFallback) => {
         productsUsingFallbackRef.current = usedFallback;
         const rows = snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id }));
+        const prevEmpty = publicProductsRef.current.length === 0;
+        publicProductsRef.current = rows;
         setPublicProducts(rows);
         lastProductDocRef.current = snap.docs[snap.docs.length - 1] ?? null;
         setHasMoreProducts(!usedFallback && snap.docs.length === PRODUCTS_PAGE_SIZE);
+
+        const activeUser = firebaseUserRef.current;
+        if (activeUser && activeUser.uid === seenProdUidRef.current) {
+          if (!seenFollowedProdIdsRef.current || prevEmpty) {
+            const seeded = seenFollowedProdIdsRef.current ?? loadSeenProductIds(activeUser.uid);
+            for (const p of rows) seeded.add(p.id);
+            seenFollowedProdIdsRef.current = seeded;
+            saveSeenProductIds(activeUser.uid, seeded);
+          } else {
+            const seen = seenFollowedProdIdsRef.current;
+            const freshFollowed: Product[] = [];
+            let dirty = false;
+            for (const p of rows) {
+              if (!seen.has(p.id)) {
+                seen.add(p.id);
+                dirty = true;
+                if (
+                  p.ownerId !== activeUser.uid &&
+                  followedShopIdsRef.current.has(p.shopId) &&
+                  notificationPrefsRef.current.followedProducts
+                ) {
+                  freshFollowed.push(p);
+                }
+              }
+            }
+            if (dirty) {
+              saveSeenProductIds(activeUser.uid, seen);
+            }
+            for (const p of freshFollowed.slice(0, 3)) {
+              const titleText = clampStr(`Nouveau produit · ${p.shopName || 'Boutique suivie'}`, 120);
+              const bodyText = clampStr(`${p.title} — ${formatXOF(p.price)}`, 300);
+              notifyToastRef.current(`${titleText} : ${p.title}`, 'info');
+              showBrowserNotification({
+                title: titleText,
+                body: bodyText,
+                tag: `followed_prod_${p.id}`,
+                onClick: () => setActiveTab('accueil'),
+              });
+              if (activeUser.emailVerified) {
+                const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+                setDoc(doc(db, 'notifications', notifId), {
+                  id: notifId,
+                  recipientId: activeUser.uid,
+                  senderId: activeUser.uid,
+                  title: titleText,
+                  body: bodyText,
+                  type: 'system',
+                  linkTab: 'accueil',
+                  read: false,
+                  createdAt: serverTimestamp(),
+                }).catch(() => {});
+              }
+            }
+          }
+        }
       },
       (err) => {
         console.warn('Lecture produits:', err instanceof Error ? err.message : err);
@@ -947,6 +1102,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .filter((c) => !Array.isArray(c.hiddenFor) || !c.hiddenFor.includes(uid));
         list.sort((a, b) => getTimestampMs(b.updatedAt || b.createdAt) - getTimestampMs(a.updatedAt || a.createdAt));
         setConversations(list);
+
+        if (hydratedConvVersionsRef.current === null) {
+          const initialMap = new Map<string, string>();
+          for (const c of list) {
+            initialMap.set(c.id, `${getTimestampMs(c.updatedAt || c.createdAt)}_${c.lastMessage || ''}`);
+          }
+          hydratedConvVersionsRef.current = initialMap;
+        } else {
+          const prevMap = hydratedConvVersionsRef.current;
+          for (const c of list) {
+            const sig = `${getTimestampMs(c.updatedAt || c.createdAt)}_${c.lastMessage || ''}`;
+            const prevSig = prevMap.get(c.id);
+            prevMap.set(c.id, sig);
+            if (
+              prevSig !== sig &&
+              c.lastSenderId &&
+              c.lastSenderId !== uid &&
+              Array.isArray(c.unreadFor) &&
+              c.unreadFor.includes(uid) &&
+              notificationPrefsRef.current.messages
+            ) {
+              const senderName =
+                c.participantNames?.[c.lastSenderId] || c.shopName || 'Nouveau message';
+              const bodyText = c.lastMessage || 'Vous avez reçu un nouveau message.';
+              if (activeTabRef.current !== 'messages') {
+                notifyToastRef.current(`Message de ${senderName}`, 'info');
+              }
+              if (typeof document === 'undefined' || document.hidden || activeTabRef.current !== 'messages') {
+                showBrowserNotification({
+                  title: senderName,
+                  body: bodyText,
+                  tag: `msg_${c.id}_${getTimestampMs(c.updatedAt || c.createdAt)}`,
+                  onClick: () => setActiveTab('messages'),
+                });
+              }
+            }
+          }
+        }
       },
       (err) => {
         logFirestoreError(err, OperationType.LIST, 'conversations');
@@ -972,6 +1165,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const list = snap.docs.map((d) => ({ ...(d.data() as NotificationItem), id: d.id }));
         list.sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt));
         setNotifications(list);
+
+        if (hydratedNotifIdsRef.current === null) {
+          hydratedNotifIdsRef.current = new Set(list.map((n) => n.id));
+        } else {
+          const seenIds = hydratedNotifIdsRef.current;
+          for (const n of list) {
+            if (seenIds.has(n.id)) continue;
+            seenIds.add(n.id);
+            if (n.read) continue;
+            // Self-authored system notifications (followed shop products) were already alerted when created
+            if (n.senderId === uid && n.type === 'system') continue;
+            const prefs = notificationPrefsRef.current;
+            const allowed =
+              n.type === 'order' || n.type === 'payment'
+                ? prefs.orders
+                : n.type === 'message' || n.type === 'call'
+                  ? prefs.messages
+                  : prefs.followedProducts;
+            if (!allowed) continue;
+            notifyToastRef.current(n.title, 'info');
+            showBrowserNotification({
+              title: n.title,
+              body: n.body,
+              tag: n.id,
+              onClick: () => setActiveTab(n.linkTab || 'profil'),
+            });
+          }
+        }
       },
       (err) => {
         console.warn('Lecture notifications:', err instanceof Error ? err.message : err);
@@ -1968,6 +2189,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     onlineUserIds,
     sendSignal,
     subscribeSignal,
+    notificationPermission,
+    notificationPrefs,
+    requestNotificationPermission,
+    updateNotificationPrefs,
     notifyToast,
     toasts,
     dismissToast,

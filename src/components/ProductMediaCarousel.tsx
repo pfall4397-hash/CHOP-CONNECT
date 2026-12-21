@@ -292,7 +292,7 @@ export function ProductMediaCarousel({
             </div>
 
             {/* Main Close-up Media Stage */}
-            <div className="relative flex-1 min-h-0 flex items-center justify-center p-4 sm:p-6 overflow-auto">
+            <div className="relative flex-1 min-h-0 flex items-center justify-center p-1 sm:p-3 overflow-auto bg-black">
               {current?.kind === 'video' ? (
                 <video
                   src={current.url}
@@ -301,7 +301,7 @@ export function ProductMediaCarousel({
                   autoPlay
                   playsInline
                   onClick={(e) => e.stopPropagation()}
-                  className="max-h-full max-w-full rounded-xl shadow-2xl"
+                  className="w-full h-full max-h-full max-w-full object-contain"
                 />
               ) : (
                 <img
@@ -313,10 +313,10 @@ export function ProductMediaCarousel({
                     e.stopPropagation();
                     setZoomed((prev) => !prev);
                   }}
-                  className={`rounded-xl shadow-2xl transition-transform duration-300 select-none ${
+                  className={`transition-transform duration-300 select-none ${
                     zoomed
                       ? 'max-w-none max-h-none w-[150vw] sm:w-[1300px] object-contain cursor-zoom-out'
-                      : 'max-h-full max-w-full object-contain cursor-zoom-in'
+                      : 'w-full h-full max-h-full max-w-full object-contain cursor-zoom-in'
                   }`}
                 />
               )}
