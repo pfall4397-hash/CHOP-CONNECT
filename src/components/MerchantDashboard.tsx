@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Store, TrendingUp, Package, Truck, Check, RotateCcw, QrCode, MapPin, CreditCard, Search, Video, Lock, Unlock } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Store, TrendingUp, Package, Truck, Check, RotateCcw, QrCode, MapPin, CreditCard, Search, Video, Lock, Unlock, Trash2, X } from 'lucide-react';
 import {
   collection,
   doc,
@@ -18,12 +19,14 @@ import { db, logFirestoreError, OperationType } from '../firebase';
 import type { Order, OrderStatus } from '../types/shopconnect';
 import {
   clampStr,
+  DEFAULT_PRODUCT_PLACEHOLDER,
   formatRelativeDate,
   formatXOF,
   getFriendlyErrorMessage,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   PAYMENT_STATUS_LABELS,
+  resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
 import { extractOrderIdFromQrInput } from '../utils/orderQr';
@@ -61,6 +64,9 @@ export function MerchantDashboard() {
   const [openQrOrderIds, setOpenQrOrderIds] = useState<Record<string, boolean>>({});
   const [qrLookupInput, setQrLookupInput] = useState('');
   const [verifiedOrderId, setVerifiedOrderId] = useState<string | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
 
   useEffect(() => {
     if (myShop) {
@@ -81,6 +87,11 @@ export function MerchantDashboard() {
     if (!myShop || !firebaseUser) return [];
     return orders.filter((o) => o.shopId === myShop.id && o.shopOwnerId === firebaseUser.uid);
   }, [orders, myShop, firebaseUser]);
+
+  const visibleOrders = useMemo(
+    () => myOrders.filter((o) => !o.hiddenByMerchant),
+    [myOrders],
+  );
 
   const stats = useMemo(() => {
     const validOrders = myOrders.filter((o) => o.orderStatus !== 'cancelled' && o.orderStatus !== 'refunded');
@@ -357,6 +368,28 @@ export function MerchantDashboard() {
     setVerifiedOrderId(parsedId);
   };
 
+  const handleDeleteOrder = async (order: Order) => {
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de supprimer une commande.', 'info');
+      setConfirmDeleteOrderId(null);
+      return;
+    }
+    setDeletingOrderId(order.id);
+    try {
+      await updateDoc(doc(db, 'orders', order.id), {
+        hiddenByMerchant: true,
+        updatedAt: serverTimestamp(),
+      });
+      setConfirmDeleteOrderId(null);
+      notifyToast('Commande supprimée de votre liste', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de supprimer cette commande.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    } finally {
+      setDeletingOrderId(null);
+    }
+  };
+
   const subAccess = merchantSubscription?.access;
   const subPriceXof = merchantSubscription?.priceXof ?? 5000;
 
@@ -598,7 +631,7 @@ export function MerchantDashboard() {
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Package className="w-4 h-4 text-emerald-600" />
-            Commandes reçues ({myOrders.length})
+            Commandes reçues ({visibleOrders.length})
           </h3>
           <form onSubmit={handleVerifyQrLookup} className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-64">
@@ -620,21 +653,24 @@ export function MerchantDashboard() {
             </button>
           </form>
         </div>
-        {myOrders.length === 0 ? (
+        {visibleOrders.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
             Aucune commande reçue pour cette boutique pour le moment.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {myOrders.map((order) => {
+          <div className="p-3 sm:p-4 space-y-3 bg-slate-50/70 dark:bg-slate-950/50">
+            {visibleOrders.map((order) => {
               const statusMeta = ORDER_STATUS_LABELS[order.orderStatus] || { label: order.orderStatus, tone: '' };
               const isBusy = busyOrderId === order.id;
               const showClientQr = Boolean(openQrOrderIds[order.id]);
               const hasGps = typeof order.deliveryLat === 'number' && typeof order.deliveryLng === 'number';
               return (
-                <div key={order.id} className="p-4 sm:p-5 space-y-3">
+                <div
+                  key={order.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3 shadow-xs"
+                >
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div className="space-y-1">
+                    <div className="space-y-2.5 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
                           #{order.id.slice(-8)}
@@ -678,6 +714,55 @@ export function MerchantDashboard() {
                           </span>
                         </span>
                       </p>
+
+                      {order.items.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {order.items.map((item, idx) => {
+                            const matchedProd = products.find((p) => p.id === item.productId);
+                            const imgUrl = resolveMediaUrl(
+                              item.imageUrl || matchedProd?.imageUrl,
+                              DEFAULT_PRODUCT_PLACEHOLDER,
+                            );
+                            return (
+                              <div
+                                key={`${order.id}_${item.productId}_${idx}`}
+                                className="flex items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 p-1.5 pr-3 max-w-full sm:max-w-[260px]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxImage({ url: imgUrl, title: item.title })}
+                                  title="Voir l’image en plein écran"
+                                  aria-label={`Voir l’image de ${item.title}`}
+                                  className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shrink-0 cursor-zoom-in"
+                                >
+                                  <img
+                                    src={imgUrl}
+                                    alt={item.title}
+                                    loading="lazy"
+                                    decoding="async"
+                                    referrerPolicy="no-referrer"
+                                    onError={(e) => {
+                                      const target = e.currentTarget;
+                                      if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
+                                        target.src = DEFAULT_PRODUCT_PLACEHOLDER;
+                                      }
+                                    }}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </button>
+                                <div className="min-w-0 text-xs">
+                                  <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {item.title}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+                                    {item.quantity} × {formatXOF(item.price)}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -783,6 +868,35 @@ export function MerchantDashboard() {
                           Rembourser
                         </button>
                       )}
+                      {confirmDeleteOrderId === order.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingOrderId === order.id}
+                            onClick={() => void handleDeleteOrder(order)}
+                            className="min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
+                          >
+                            {deletingOrderId === order.id ? 'Suppression...' : 'Confirmer'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingOrderId === order.id}
+                            onClick={() => setConfirmDeleteOrderId(null)}
+                            className="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-60"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteOrderId(order.id)}
+                          className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-900 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Supprimer
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -819,6 +933,34 @@ export function MerchantDashboard() {
       </div>
 
       <OrderQrVerifyModal orderId={verifiedOrderId} onClose={() => setVerifiedOrderId(null)} />
+
+      {lightboxImage &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={lightboxImage.title}
+            className="fixed inset-0 z-[120] bg-black/95 flex items-center justify-center p-4"
+            onClick={() => setLightboxImage(null)}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              aria-label="Fermer l’image"
+              className="fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 min-h-[42px] min-w-[42px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.title}
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-[88dvh] object-contain rounded-xl"
+            />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

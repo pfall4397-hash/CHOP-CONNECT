@@ -183,7 +183,7 @@ service cloud.firestore {
           'deliveryLat', 'deliveryLng',
           'shopId', 'shopOwnerId', 'shopName', 'courierId', 'courierName', 'items',
           'subtotal', 'deliveryFee', 'commissionAmount', 'totalAmount', 'paymentMethod',
-          'paymentStatus', 'paymentId', 'orderStatus', 'disputeReason', 'hiddenByBuyer', 'createdAt', 'updatedAt'
+          'paymentStatus', 'paymentId', 'orderStatus', 'disputeReason', 'hiddenByBuyer', 'hiddenByMerchant', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.buyerId)
@@ -210,6 +210,7 @@ service cloud.firestore {
         && data.orderStatus in ['pending', 'confirmed', 'preparing', 'in_delivery', 'delivered', 'cancelled', 'disputed', 'refunded']
         && (!('disputeReason' in data) || (data.disputeReason is string && data.disputeReason.size() <= 500))
         && (!('hiddenByBuyer' in data) || data.hiddenByBuyer is bool)
+        && (!('hiddenByMerchant' in data) || data.hiddenByMerchant is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -745,6 +746,11 @@ service cloud.firestore {
             && existing().orderStatus in ['delivered', 'refunded']
             && incoming().hiddenByBuyer == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByBuyer', 'updatedAt'])
+          ) ||
+          (
+            existing().shopOwnerId == request.auth.uid
+            && incoming().hiddenByMerchant == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByMerchant', 'updatedAt'])
           ) ||
           (
             !(existing().orderStatus in ['refunded', 'cancelled']) && (

@@ -24,6 +24,7 @@ import {
   MapPin,
   ShieldCheck,
   MessageSquare,
+  ExternalLink,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -58,6 +59,7 @@ export function ProfileView() {
     firebaseUser,
     userProfile,
     myShop,
+    shops,
     isAdmin,
     canPublish,
     canBuy,
@@ -114,6 +116,7 @@ export function ProfileView() {
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
   const [confirmingPaymentOrderId, setConfirmingPaymentOrderId] = useState<string | null>(null);
+  const [openPostDeliveryPayId, setOpenPostDeliveryPayId] = useState<string | null>(null);
   const [deletingNotifId, setDeletingNotifId] = useState<string | null>(null);
   const [permStates, setPermStates] = useState<{
     camera: PermissionStatusState;
@@ -419,6 +422,7 @@ export function ProfileView() {
       });
 
       await batch.commit();
+      setOpenPostDeliveryPayId(null);
       notifyToast('Paiement confirmé et enregistré !', 'success');
     } catch (err) {
       notifyToast(getFriendlyErrorMessage(err, 'Impossible de confirmer le paiement.'), 'error');
@@ -912,20 +916,40 @@ export function ProfileView() {
                         {showOrderQr ? 'Masquer QR' : 'QR commande'}
                       </button>
 
-                      {order.orderStatus === 'delivered' &&
-                        (order.paymentStatus === 'pending' || order.paymentStatus === 'failed') && (
+                      {order.orderStatus !== 'cancelled' &&
+                        order.orderStatus !== 'refunded' &&
+                        (order.paymentStatus === 'pending' || order.paymentStatus === 'failed') &&
+                        (order.orderStatus === 'delivered' ? (
                           <button
                             type="button"
                             disabled={confirmingPaymentOrderId === order.id}
-                            onClick={() => void handleConfirmPayment(order)}
+                            onClick={() =>
+                              setOpenPostDeliveryPayId((prev) => (prev === order.id ? null : order.id))
+                            }
                             className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
                           >
-                            <Check className="w-3.5 h-3.5" />
-                            {confirmingPaymentOrderId === order.id
-                              ? 'Confirmation...'
-                              : 'Confirmer le paiement'}
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>
+                              {confirmingPaymentOrderId === order.id
+                                ? 'Confirmation...'
+                                : 'Payer après la livraison'}
+                            </span>
                           </button>
-                        )}
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              notifyToast(
+                                'Le bouton sera actif pour régler et confirmer dès que la commande sera marquée comme livrée.',
+                                'info',
+                              )
+                            }
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>Payer après la livraison</span>
+                          </button>
+                        ))}
 
                       {order.orderStatus === 'pending' && (
                         <button
@@ -979,6 +1003,76 @@ export function ProfileView() {
                       )}
                     </div>
                   </div>
+
+                  {openPostDeliveryPayId === order.id &&
+                    order.orderStatus === 'delivered' &&
+                    (order.paymentStatus === 'pending' || order.paymentStatus === 'failed') &&
+                    (() => {
+                      const matchedShop = shops.find((s) => s.id === order.shopId);
+                      let validWaveUrl = '';
+                      const rawWaveUrl = matchedShop?.waveBusinessUrl?.trim() || '';
+                      if (rawWaveUrl) {
+                        try {
+                          const parsed = new URL(rawWaveUrl);
+                          if (
+                            parsed.protocol === 'https:' &&
+                            (parsed.hostname === 'pay.wave.com' || parsed.hostname === 'checkout.wave.com')
+                          ) {
+                            validWaveUrl = rawWaveUrl;
+                          }
+                        } catch {
+                          // ignore invalid url
+                        }
+                      }
+                      return (
+                        <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                Paiement après livraison · #{order.id.slice(-8)}
+                              </p>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                                Réglez le commerçant puis confirmez votre paiement.
+                              </p>
+                            </div>
+                            <span className="text-sm font-mono-num font-extrabold text-emerald-700 dark:text-emerald-300">
+                              {formatXOF(order.totalAmount)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {validWaveUrl && (
+                              <a
+                                href={validWaveUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[40px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Payer via Wave Business
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={confirmingPaymentOrderId === order.id}
+                              onClick={() => void handleConfirmPayment(order)}
+                              className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              {confirmingPaymentOrderId === order.id
+                                ? 'Confirmation...'
+                                : 'Confirmer le paiement'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOpenPostDeliveryPayId(null)}
+                              className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                            >
+                              Fermer
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                   {showOrderQr && (
                     <ClientLocationQrCard

@@ -145,6 +145,7 @@
         "orderStatus": { "type": "string", "enum": ["pending", "confirmed", "preparing", "in_delivery", "delivered", "cancelled", "disputed", "refunded"] },
         "disputeReason": { "type": "string", "maxLength": 500 },
         "hiddenByBuyer": { "type": "boolean" },
+        "hiddenByMerchant": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

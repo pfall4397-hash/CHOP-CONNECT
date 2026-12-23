@@ -147,6 +147,7 @@ export interface Order {
   orderStatus: OrderStatus;
   disputeReason?: string;
   hiddenByBuyer?: boolean;
+  hiddenByMerchant?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
