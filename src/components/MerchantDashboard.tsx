@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Store, TrendingUp, Package, Users, Truck, Check, RotateCcw, QrCode, MapPin, CreditCard } from 'lucide-react';
+import { Store, TrendingUp, Package, Truck, Check, RotateCcw, QrCode, MapPin, CreditCard, Search, Video, Lock, Unlock } from 'lucide-react';
 import {
   collection,
   doc,
@@ -26,7 +26,10 @@ import {
   PAYMENT_STATUS_LABELS,
   sanitizeId,
 } from '../utils/format';
+import { extractOrderIdFromQrInput } from '../utils/orderQr';
+import { computeVideoUnlockStatus } from '../utils/videoUnlock';
 import { ClientLocationQrCard } from './ClientLocationQrCard';
+import { OrderQrVerifyModal } from './OrderQrVerifyModal';
 
 export function MerchantDashboard() {
   const {
@@ -37,6 +40,7 @@ export function MerchantDashboard() {
     loadingMoreOrders,
     loadMoreOrders,
     firebaseUser,
+    isAdmin,
     canPublish,
     commissionRate,
     merchantSubscription,
@@ -55,6 +59,8 @@ export function MerchantDashboard() {
   const [courierDrafts, setCourierDrafts] = useState<Record<string, string>>({});
   const [courierIdDrafts, setCourierIdDrafts] = useState<Record<string, string>>({});
   const [openQrOrderIds, setOpenQrOrderIds] = useState<Record<string, boolean>>({});
+  const [qrLookupInput, setQrLookupInput] = useState('');
+  const [verifiedOrderId, setVerifiedOrderId] = useState<string | null>(null);
 
   useEffect(() => {
     if (myShop) {
@@ -93,6 +99,18 @@ export function MerchantDashboard() {
       uniqueCustomers,
     };
   }, [myOrders, myProducts, commissionRate]);
+
+  const videoUnlock = useMemo(
+    () =>
+      computeVideoUnlockStatus({
+        orders,
+        products,
+        shopId: myShop?.id,
+        ownerId: firebaseUser?.uid,
+        isAdmin,
+      }),
+    [orders, products, myShop?.id, firebaseUser?.uid, isAdmin],
+  );
 
   // Build SVG bar data by order status / category
   const chartBars = useMemo(() => {
@@ -215,7 +233,6 @@ export function MerchantDashboard() {
     const courierName = courierDrafts[order.id] ?? order.courierName ?? '';
     const rawCourierId = (courierIdDrafts[order.id] ?? order.courierId ?? '').trim();
     const nextCourierId = rawCourierId ? sanitizeId(rawCourierId) : '';
-    const markCodPaid = nextStatus === 'delivered' && order.paymentMethod === 'cod';
     const statusLabel = ORDER_STATUS_LABELS[nextStatus]?.label || nextStatus;
     setBusyOrderId(order.id);
     try {
@@ -224,18 +241,8 @@ export function MerchantDashboard() {
         orderStatus: nextStatus,
         courierId: nextCourierId,
         courierName: clampStr(courierName, 80),
-        paymentStatus: markCodPaid ? 'paid' : order.paymentStatus,
         updatedAt: serverTimestamp(),
       });
-      if (markCodPaid) {
-        const payDoc = await resolveOrderPaymentDoc(order);
-        if (payDoc?.exists() && payDoc.data()?.status !== 'refunded' && payDoc.data()?.status !== 'succeeded') {
-          batch.update(payDoc.ref, {
-            status: 'succeeded',
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
       const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
       batch.set(doc(db, 'notifications', notifId), {
         id: notifId,
@@ -306,6 +313,48 @@ export function MerchantDashboard() {
     } finally {
       setBusyOrderId(null);
     }
+  };
+
+  const handleSetPaymentStatus = async (order: Order, nextPaymentStatus: 'paid' | 'failed') => {
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de modifier un paiement.', 'info');
+      return;
+    }
+    setBusyOrderId(order.id);
+    try {
+      const payDoc = await resolveOrderPaymentDoc(order);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', order.id), {
+        paymentStatus: nextPaymentStatus,
+        updatedAt: serverTimestamp(),
+      });
+      if (payDoc?.exists() && payDoc.data()?.status !== 'refunded') {
+        batch.update(payDoc.ref, {
+          status: nextPaymentStatus === 'paid' ? 'succeeded' : 'failed',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      notifyToast(
+        nextPaymentStatus === 'paid' ? 'Paiement marqué comme Payé' : 'Paiement marqué comme Non payé',
+        nextPaymentStatus === 'paid' ? 'success' : 'info',
+      );
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour le paiement.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleVerifyQrLookup = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedId = extractOrderIdFromQrInput(qrLookupInput);
+    if (!parsedId) {
+      notifyToast('Lien ou identifiant de commande invalide.', 'error');
+      return;
+    }
+    setVerifiedOrderId(parsedId);
   };
 
   const subAccess = merchantSubscription?.access;
@@ -393,6 +442,56 @@ export function MerchantDashboard() {
           <p className="text-base sm:text-lg font-mono-num font-bold text-slate-900 dark:text-slate-100 mt-1">
             {stats.uniqueCustomers}
           </p>
+        </div>
+      </div>
+
+      {/* Video Unlock Progress Summary */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Video className="w-4 h-4 text-emerald-600" />
+            Publication de vidéos
+          </h3>
+          <span
+            className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 ${
+              videoUnlock.unlocked
+                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+            }`}
+          >
+            {videoUnlock.unlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            {videoUnlock.unlocked ? 'Débloqué' : 'Verrouillé'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between font-medium">
+              <span className="text-slate-600 dark:text-slate-400">Clients obtenus</span>
+              <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
+                {videoUnlock.uniqueCustomers} / {videoUnlock.minClients}
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                style={{ width: `${videoUnlock.clientsPct}%` }}
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between font-medium">
+              <span className="text-slate-600 dark:text-slate-400">Mentions « J’aime »</span>
+              <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
+                {videoUnlock.totalLikes} / {videoUnlock.minLikes}
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                style={{ width: `${videoUnlock.likesPct}%` }}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -496,11 +595,30 @@ export function MerchantDashboard() {
 
       {/* Orders & Courier Dispatch Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <Package className="w-4 h-4 text-emerald-600" />
-            Commandes reçues & Livreurs ({myOrders.length})
+            Commandes reçues ({myOrders.length})
           </h3>
+          <form onSubmit={handleVerifyQrLookup} className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={qrLookupInput}
+                onChange={(e) => setQrLookupInput(e.target.value)}
+                placeholder="Coller lien QR ou ID commande..."
+                className="w-full pl-8 pr-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              />
+            </div>
+            <button
+              type="submit"
+              className="min-h-[34px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              Vérifier
+            </button>
+          </form>
         </div>
         {myOrders.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -525,8 +643,18 @@ export function MerchantDashboard() {
                         <span className={`font-semibold ${statusMeta.tone}`}>{statusMeta.label}</span>
                         <span aria-hidden="true">·</span>
                         <span className="text-slate-500">
-                          {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod} (
-                          {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus})
+                          {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                            order.paymentStatus === 'paid'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : order.paymentStatus === 'failed'
+                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="text-slate-500">{formatRelativeDate(order.createdAt)}</span>
@@ -555,13 +683,20 @@ export function MerchantDashboard() {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
+                        onClick={() => setVerifiedOrderId(order.id)}
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        Fiche
+                      </button>
+                      <button
+                        type="button"
                         onClick={() =>
                           setOpenQrOrderIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
                         }
-                        className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <QrCode className="w-3.5 h-3.5" />
-                        {showClientQr ? 'Masquer QR' : 'QR Localisation'}
+                        {showClientQr ? 'Masquer QR' : 'QR commande'}
                       </button>
 
                       <div className="relative flex-1 sm:flex-initial min-w-[140px]">
@@ -617,12 +752,32 @@ export function MerchantDashboard() {
                           Marquer livrée
                         </button>
                       )}
+                      {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && order.paymentStatus !== 'paid' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSetPaymentStatus(order, 'paid')}
+                          className="min-h-[34px] px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          Marquer payé
+                        </button>
+                      )}
+                      {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && order.paymentStatus === 'pending' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSetPaymentStatus(order, 'failed')}
+                          className="min-h-[34px] px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold disabled:opacity-50"
+                        >
+                          Non payé
+                        </button>
+                      )}
                       {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && (
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleRefundOrder(order)}
-                          className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                          className="min-h-[34px] px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           <RotateCcw className="w-3 h-3" />
                           Rembourser
@@ -634,8 +789,8 @@ export function MerchantDashboard() {
                   {showClientQr && (
                     <ClientLocationQrCard
                       compact
-                      title={`Localisation client · ${order.buyerName}`}
-                      subtitle="Scannez ce QR Code avec votre téléphone pour localiser le client et lancer l’itinéraire."
+                      orderId={order.id}
+                      title={`QR Commande #${order.id.slice(-8)} · ${order.buyerName}`}
                       lat={order.deliveryLat}
                       lng={order.deliveryLng}
                       address={order.deliveryAddress}
@@ -662,6 +817,8 @@ export function MerchantDashboard() {
           </div>
         )}
       </div>
+
+      <OrderQrVerifyModal orderId={verifiedOrderId} onClose={() => setVerifiedOrderId(null)} />
     </div>
   );
 }

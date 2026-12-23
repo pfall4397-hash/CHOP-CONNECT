@@ -761,8 +761,9 @@ export function CartCheckoutDrawer() {
               <div className="text-left">
                 <ClientLocationQrCard
                   compact
-                  title="QR Code de localisation livraison"
-                  subtitle="Scannez ou partagez ce QR Code pour que le livreur trouve votre adresse exacte."
+                  orderId={confirmedOrders[0].orderId}
+                  title="QR Code sécurisé de la commande"
+                  subtitle="Scannez pour retrouver la commande et l’itinéraire après vérification des droits."
                   lat={confirmedOrders[0].deliveryLat}
                   lng={confirmedOrders[0].deliveryLng}
                   address={confirmedOrders[0].deliveryAddress}

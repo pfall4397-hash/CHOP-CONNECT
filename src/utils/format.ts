@@ -225,7 +225,8 @@ export const PAYMENT_STATUS_LABELS: Record<string, { label: string; tone: string
   paid: { label: 'Payé', tone: 'text-emerald-700 dark:text-emerald-400' },
   succeeded: { label: 'Payé', tone: 'text-emerald-700 dark:text-emerald-400' },
   refunded: { label: 'Remboursé', tone: 'text-amber-700 dark:text-amber-400' },
-  failed: { label: 'Échoué', tone: 'text-rose-700 dark:text-rose-400' },
+  unpaid: { label: 'Non payé', tone: 'text-rose-700 dark:text-rose-400' },
+  failed: { label: 'Non payé', tone: 'text-rose-700 dark:text-rose-400' },
 };
 
 export const ORDER_STATUS_LABELS: Record<string, { label: string; tone: string }> = {

@@ -49,6 +49,7 @@ import {
   sanitizeId,
 } from '../utils/format';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
+import { TikTokVideoFeed } from './TikTokVideoFeed';
 
 const LOCAL_COMMENTS_KEY = 'shopconnect_local_comments';
 
@@ -387,6 +388,7 @@ export function HomeFeedView() {
   } = useApp();
 
   const [filterMode, setFilterMode] = useState<'all' | 'videos' | string>('all');
+  const [videoFeedOpen, setVideoFeedOpen] = useState(false);
   const [openCommentsId, setOpenCommentsId] = useState<string | null>(null);
   const [localCommentsMap, setLocalCommentsMap] = useState<Record<string, ProductComment[]>>(loadLocalCommentsMap);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -514,16 +516,13 @@ export function HomeFeedView() {
           className="absolute inset-0 w-full h-full object-cover opacity-55"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/70 to-slate-950/35" />
-        <div className="relative p-5 sm:p-7 lg:p-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-medium text-emerald-300">
-              {shops.length} boutiques actives · Wave Business &amp; Paiement à la livraison
-            </p>
+        <div className="relative p-5 sm:p-7 flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
             <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight leading-tight">
-              Le commerce sénégalais en direct, de l’atelier à votre porte
+              Le commerce sénégalais en direct
             </h1>
-            <p className="text-xs sm:text-sm text-slate-200 max-w-xl leading-relaxed">
-              Découvrez les collections de commerçants indépendants, discutez en direct et commandez en toute confiance.
+            <p className="text-xs sm:text-sm text-slate-200 max-w-xl">
+              {shops.length} boutiques · Wave Business &amp; Paiement à la livraison
             </p>
           </div>
           {(!firebaseUser || canPublish) && (
@@ -563,15 +562,11 @@ export function HomeFeedView() {
         </button>
         <button
           type="button"
-          onClick={() => setFilterMode('videos')}
-          className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-            filterMode === 'videos'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
+          onClick={() => setVideoFeedOpen(true)}
+          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors bg-emerald-600 hover:bg-emerald-700 text-white"
         >
-          <Play className="w-3.5 h-3.5" />
-          Vidéos courtes
+          <Play className="w-3.5 h-3.5 fill-current" />
+          Vidéos
         </button>
         {PRODUCT_CATEGORIES.map((cat) => (
           <button
@@ -656,6 +651,8 @@ export function HomeFeedView() {
                     <img
                       src={shopAvatar}
                       alt={product.shopName}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={(e) => {
                         const target = e.currentTarget;
@@ -863,6 +860,16 @@ export function HomeFeedView() {
           </button>
         </div>
       )}
+      <TikTokVideoFeed
+        open={videoFeedOpen}
+        products={products}
+        onClose={() => setVideoFeedOpen(false)}
+        onBuyNow={handleBuyNow}
+        onShare={handleShare}
+        localCommentsMap={localCommentsMap}
+        onAddLocalComment={handleAddLocalComment}
+        onDeleteLocalComment={handleDeleteLocalComment}
+      />
     </div>
   );
 }

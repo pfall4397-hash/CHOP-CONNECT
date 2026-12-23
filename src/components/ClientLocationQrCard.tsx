@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { MapPin, Navigation, ExternalLink, Copy, Check, QrCode } from 'lucide-react';
+import { MapPin, Navigation, ExternalLink, Copy, Check, QrCode, ShieldCheck } from 'lucide-react';
+import { buildSecureOrderQrUrl } from '../utils/orderQr';
 
 export interface GeoCoords {
   lat: number;
@@ -62,6 +63,7 @@ export function requestBrowserLocation(options?: {
 }
 
 interface ClientLocationQrCardProps {
+  orderId?: string;
   title?: string;
   subtitle?: string;
   lat?: number;
@@ -75,6 +77,7 @@ interface ClientLocationQrCardProps {
 }
 
 export function ClientLocationQrCard({
+  orderId,
   title = 'QR Code de localisation client',
   subtitle,
   lat,
@@ -91,11 +94,14 @@ export function ClientLocationQrCard({
   const hasExactGps =
     typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng);
   const mapUrl = buildClientLocationUrl({ lat, lng, address, city });
+  const secureOrderUrl = orderId ? buildSecureOrderQrUrl(orderId) : '';
+  const qrValue = secureOrderUrl || mapUrl;
 
   const handleCopy = async () => {
-    if (!mapUrl || !navigator.clipboard?.writeText) return;
+    const valueToCopy = qrValue || mapUrl;
+    if (!valueToCopy || !navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard.writeText(mapUrl);
+      await navigator.clipboard.writeText(valueToCopy);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -111,10 +117,10 @@ export function ClientLocationQrCard({
     >
       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
         <div className="shrink-0 flex justify-center">
-          {mapUrl ? (
+          {qrValue ? (
             <div className="p-2 bg-white rounded-xl border border-slate-200 shadow-xs inline-block">
               <QRCodeSVG
-                value={mapUrl}
+                value={qrValue}
                 size={compact ? 112 : 136}
                 level="M"
                 bgColor="#ffffff"
@@ -140,11 +146,20 @@ export function ClientLocationQrCard({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <MapPin className="w-4 h-4 text-emerald-600 shrink-0" />
+                {secureOrderUrl ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <MapPin className="w-4 h-4 text-emerald-600 shrink-0" />
+                )}
                 <span>{title}</span>
               </h4>
-              {hasExactGps ? (
+              {secureOrderUrl && (
                 <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                  Sécurisé
+                </span>
+              )}
+              {hasExactGps ? (
+                <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[11px] font-semibold">
                   GPS exact
                 </span>
               ) : mapUrl ? (
@@ -158,9 +173,15 @@ export function ClientLocationQrCard({
               <p className="text-xs text-slate-600 dark:text-slate-400">{subtitle}</p>
             )}
 
+            {secureOrderUrl && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Ce QR Code contient uniquement un identifiant protégé. Les détails (nom, téléphone, produits, GPS) sont chargés après contrôle des droits.
+              </p>
+            )}
+
             {hasExactGps && lat !== undefined && lng !== undefined ? (
               <p className="text-xs font-mono-num text-slate-700 dark:text-slate-300">
-                Coordonnées : {lat.toFixed(6)}, {lng.toFixed(6)}
+                GPS : {lat.toFixed(5)}, {lng.toFixed(5)}
                 {city ? ` · ${city}` : ''}
               </p>
             ) : address || city ? (
@@ -176,36 +197,36 @@ export function ClientLocationQrCard({
                 type="button"
                 disabled={locating}
                 onClick={onCaptureGps}
-                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
               >
                 <Navigation className="w-3.5 h-3.5" />
                 {locating
                   ? 'Localisation...'
-                  : captureLabel || (hasExactGps ? 'Actualiser ma position GPS' : 'Partager ma position GPS')}
+                  : captureLabel || (hasExactGps ? 'Actualiser GPS' : 'Activer GPS')}
               </button>
             )}
 
             {mapUrl && (
-              <>
-                <a
-                  href={mapUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Voir sur la carte
-                </a>
+              <a
+                href={mapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Itinéraire GPS
+              </a>
+            )}
 
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Lien copié' : 'Copier'}
-                </button>
-              </>
+            {qrValue && (
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? 'Lien copié' : secureOrderUrl ? 'Copier le lien sécurisé' : 'Copier'}
+              </button>
             )}
           </div>
         </div>

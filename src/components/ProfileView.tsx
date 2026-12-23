@@ -25,7 +25,7 @@ import {
   ShieldCheck,
   MessageSquare,
 } from 'lucide-react';
-import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
 import type { Order, PaymentMethod, RoleChangeRequest } from '../types/shopconnect';
@@ -113,6 +113,7 @@ export function ProfileView() {
   const [courierBusyOrderId, setCourierBusyOrderId] = useState<string | null>(null);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [confirmingPaymentOrderId, setConfirmingPaymentOrderId] = useState<string | null>(null);
   const [deletingNotifId, setDeletingNotifId] = useState<string | null>(null);
   const [permStates, setPermStates] = useState<{
     camera: PermissionStatusState;
@@ -368,6 +369,62 @@ export function ProfileView() {
       logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
     } finally {
       setDeletingOrderId(null);
+    }
+  };
+
+  const handleConfirmPayment = async (order: Order) => {
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de confirmer un paiement.', 'info');
+      return;
+    }
+    if (order.orderStatus !== 'delivered') {
+      notifyToast('La confirmation du paiement est disponible après la livraison.', 'info');
+      return;
+    }
+    setConfirmingPaymentOrderId(order.id);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'orders', order.id), {
+        paymentStatus: 'paid',
+        updatedAt: serverTimestamp(),
+      });
+
+      const candidatePaymentId = order.paymentId || sanitizeId(`pay_${order.id}`);
+      const paySnap = await getDoc(doc(db, 'payments', candidatePaymentId)).catch(() => null);
+      if (paySnap?.exists()) {
+        const payStatus = paySnap.data()?.status;
+        if (payStatus === 'pending' || payStatus === 'failed') {
+          batch.update(paySnap.ref, {
+            status: 'succeeded',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      batch.set(doc(db, 'notifications', notifId), {
+        id: notifId,
+        recipientId: order.shopOwnerId,
+        senderId: firebaseUser.uid,
+        orderId: order.id,
+        title: `Paiement confirmé · #${order.id.slice(-8)}`,
+        body: clampStr(
+          `${order.buyerName} a confirmé avoir payé ${formatXOF(order.totalAmount)} (${PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod}).`,
+          300,
+        ),
+        type: 'payment',
+        linkTab: 'profil',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      notifyToast('Paiement confirmé et enregistré !', 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de confirmer le paiement.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    } finally {
+      setConfirmingPaymentOrderId(null);
     }
   };
 
@@ -774,10 +831,22 @@ export function ProfileView() {
                         <span aria-hidden="true">·</span>
                         <span className={`font-semibold ${statusMeta.tone}`}>{statusMeta.label}</span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod} (
-                        {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}) ·{' '}
-                        {formatRelativeDate(order.createdAt)}
+                      <p className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-1.5">
+                        <span>{PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod}</span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                            order.paymentStatus === 'paid'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : order.paymentStatus === 'failed'
+                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatRelativeDate(order.createdAt)}</span>
                       </p>
                     </div>
                     <p className="text-base font-mono-num font-bold text-emerald-600 shrink-0">
@@ -837,17 +906,32 @@ export function ProfileView() {
                         onClick={() =>
                           setOpenOrderQrIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
                         }
-                        className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                        className="min-h-[38px] px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <QrCode className="w-3.5 h-3.5" />
-                        {showOrderQr ? 'Masquer QR position' : 'QR localisation'}
+                        {showOrderQr ? 'Masquer QR' : 'QR commande'}
                       </button>
+
+                      {order.orderStatus === 'delivered' &&
+                        (order.paymentStatus === 'pending' || order.paymentStatus === 'failed') && (
+                          <button
+                            type="button"
+                            disabled={confirmingPaymentOrderId === order.id}
+                            onClick={() => void handleConfirmPayment(order)}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {confirmingPaymentOrderId === order.id
+                              ? 'Confirmation...'
+                              : 'Confirmer le paiement'}
+                          </button>
+                        )}
 
                       {order.orderStatus === 'pending' && (
                         <button
                           type="button"
                           onClick={() => handleCancelOrder(order)}
-                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
                         >
                           Annuler
                         </button>
@@ -856,10 +940,10 @@ export function ProfileView() {
                         <button
                           type="button"
                           onClick={() => setDisputeOrder(order)}
-                          className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold inline-flex items-center gap-1"
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold inline-flex items-center gap-1"
                         >
                           <AlertCircle className="w-3.5 h-3.5" />
-                          Retour / Réclamation
+                          Réclamation
                         </button>
                       )}
                       {(order.orderStatus === 'delivered' || order.orderStatus === 'refunded') && (
@@ -899,8 +983,8 @@ export function ProfileView() {
                   {showOrderQr && (
                     <ClientLocationQrCard
                       compact
-                      title={`QR Livraison #${order.id.slice(-8)}`}
-                      subtitle="Présentez ou envoyez ce QR Code au livreur pour confirmer votre point de livraison."
+                      orderId={order.id}
+                      title={`QR Commande #${order.id.slice(-8)}`}
                       lat={order.deliveryLat ?? clientGeo?.lat}
                       lng={order.deliveryLng ?? clientGeo?.lng}
                       address={order.deliveryAddress}
@@ -1052,10 +1136,22 @@ export function ProfileView() {
                       <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 font-medium">
                         Client : {order.buyerName} · {order.buyerPhone}
                       </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod} (
-                        {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}) ·{' '}
-                        {formatRelativeDate(order.createdAt)}
+                      <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod}</span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                            order.paymentStatus === 'paid'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : order.paymentStatus === 'failed'
+                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatRelativeDate(order.createdAt)}</span>
                       </p>
                     </div>
                     <p className="text-base font-mono-num font-bold text-emerald-600 shrink-0">
@@ -1125,10 +1221,9 @@ export function ProfileView() {
                             try {
                               await updateDoc(doc(db, 'orders', order.id), {
                                 orderStatus: 'delivered',
-                                paymentStatus: order.paymentMethod === 'cod' ? 'paid' : order.paymentStatus,
                                 updatedAt: serverTimestamp(),
                               });
-                              notifyToast('Livraison confirmée comme livrée !', 'success');
+                              notifyToast('Livraison confirmée comme livrée ! Le client peut confirmer son paiement.', 'success');
                             } catch (err) {
                               notifyToast(getFriendlyErrorMessage(err, 'Impossible de finaliser la livraison.'), 'error');
                               logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
@@ -1136,7 +1231,7 @@ export function ProfileView() {
                               setCourierBusyOrderId(null);
                             }
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
                         >
                           Confirmer livrée
                         </button>
@@ -1147,8 +1242,8 @@ export function ProfileView() {
                   {showOrderQr && (
                     <ClientLocationQrCard
                       compact
-                      title={`Itinéraire livraison #${order.id.slice(-8)}`}
-                      subtitle="Scannez pour ouvrir la position GPS exacte du client."
+                      orderId={order.id}
+                      title={`QR Commande #${order.id.slice(-8)}`}
                       lat={order.deliveryLat}
                       lng={order.deliveryLng}
                       address={order.deliveryAddress}
@@ -1558,11 +1653,8 @@ export function ProfileView() {
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex items-center gap-2">
               <Sun className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-base font-bold">Apparence de l’application</h3>
+              <h3 className="text-base font-bold">Apparence</h3>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Choisissez le thème d’affichage enregistré pour votre compte.
-            </p>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -1580,8 +1672,7 @@ export function ProfileView() {
               >
                 <Sun className="w-5 h-5 text-amber-500 shrink-0" />
                 <div>
-                  <p className="text-sm font-semibold">Mode clair</p>
-                  <p className="text-[11px] text-slate-500">Lumineux et contrasté</p>
+                  <p className="text-sm font-semibold">Clair</p>
                 </div>
               </button>
               <button
@@ -1600,8 +1691,7 @@ export function ProfileView() {
               >
                 <Moon className="w-5 h-5 text-indigo-400 shrink-0" />
                 <div>
-                  <p className="text-sm font-semibold">Mode sombre</p>
-                  <p className="text-[11px] text-slate-500">Confort visuel nocturne</p>
+                  <p className="text-sm font-semibold">Sombre</p>
                 </div>
               </button>
             </div>
@@ -1611,11 +1701,8 @@ export function ProfileView() {
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-base font-bold">Moyen de paiement par défaut</h3>
+              <h3 className="text-base font-bold">Paiement par défaut</h3>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Pré-sélectionné automatiquement lors de la validation de votre panier.
-            </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {(['wave', 'cod'] as PaymentMethod[]).map((method) => {
                 const active = userPreferences.defaultPaymentMethod === method;
@@ -1645,17 +1732,38 @@ export function ProfileView() {
             </div>
           </section>
 
+          {/* Service client */}
+          <section className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <Phone className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Service client
+                </h3>
+                <p className="text-sm font-mono-num font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                  78 968 16 83
+                </p>
+              </div>
+            </div>
+            <a
+              href="tel:+221789681683"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Phone className="w-4 h-4" />
+              Contacter le service client
+            </a>
+          </section>
+
           {/* Autorisations appareil (Caméra, Micro, Appels, GPS) */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <Camera className="w-4 h-4 text-emerald-600" />
-                  <h3 className="text-base font-bold">Autorisations appareil (Caméra, Micro, Appels &amp; GPS)</h3>
+                  <h3 className="text-base font-bold">Autorisations appareil</h3>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Activez les accès requis pour les photos/vidéos produits, les notes vocales, les appels en direct et le QR Code GPS.
-                </p>
               </div>
               <button
                 type="button"

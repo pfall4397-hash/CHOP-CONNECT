@@ -20,6 +20,7 @@ import { ProfileView } from './components/ProfileView';
 import { AuthModal } from './components/AuthModal';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { ShopStorefrontModal } from './components/ShopStorefrontModal';
+import { OrderQrVerifyModal } from './components/OrderQrVerifyModal';
 import type { MainTab } from './types/shopconnect';
 import { resolveMediaUrl } from './utils/format';
 
@@ -64,6 +65,7 @@ function MainShell() {
 
   const [mobileNavVisible, setMobileNavVisible] = useState(true);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [qrOrderId, setQrOrderId] = useState<string | null>(null);
   const lastScrollYRef = useRef(0);
 
   useEffect(() => {
@@ -77,15 +79,26 @@ function MainShell() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const hash = window.location.hash;
-    if (hash.startsWith('#product-')) {
-      setActiveTab('accueil');
-      const timer = setTimeout(() => {
-        const el = document.getElementById(hash.slice(1));
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 250);
-      return () => clearTimeout(timer);
-    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const handleHash = () => {
+      const hash = window.location.hash;
+      if (hash.startsWith('#order-')) {
+        const id = decodeURIComponent(hash.slice(7)).trim();
+        if (id) setQrOrderId(id);
+      } else if (hash.startsWith('#product-')) {
+        setActiveTab('accueil');
+        timer = setTimeout(() => {
+          const el = document.getElementById(hash.slice(1));
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 250);
+      }
+    };
+    handleHash();
+    window.addEventListener('hashchange', handleHash);
+    return () => {
+      window.removeEventListener('hashchange', handleHash);
+      if (timer) clearTimeout(timer);
+    };
   }, [setActiveTab]);
 
   useEffect(() => {
@@ -235,10 +248,10 @@ function MainShell() {
       </main>
 
       {/* Quiet Desktop Footer */}
-      <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800 py-5 px-6 text-xs text-slate-500 dark:text-slate-400">
+      <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800 py-4 px-6 text-xs text-slate-500 dark:text-slate-400">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-          <span>© {new Date().getFullYear()} SHOP CONNECT — Plateforme multi-commerçants</span>
-          <span>Paiements sécurisés · Wave Business · Paiement à la livraison</span>
+          <span>© {new Date().getFullYear()} SHOP CONNECT</span>
+          <span>Wave Business · Paiement à la livraison</span>
         </div>
       </footer>
 
@@ -277,6 +290,15 @@ function MainShell() {
       <AuthModal />
       <CartCheckoutDrawer />
       <ShopStorefrontModal />
+      <OrderQrVerifyModal
+        orderId={qrOrderId}
+        onClose={() => {
+          setQrOrderId(null);
+          if (typeof window !== 'undefined' && window.location.hash.startsWith('#order-')) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }}
+      />
 
       {/* Toast Stack */}
       <div className="fixed bottom-20 md:bottom-6 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 sm:max-w-sm pointer-events-none">

@@ -22,6 +22,8 @@ import {
   Loader2,
   ZoomIn,
   ZoomOut,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -38,6 +40,7 @@ import {
   sanitizeId,
 } from '../utils/format';
 import { getMediaErrorMessage, getSupportedVideoMimeType, requestMediaStream } from '../utils/mediaPermissions';
+import { computeVideoUnlockStatus } from '../utils/videoUnlock';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
 
 export function PublishView() {
@@ -48,6 +51,7 @@ export function PublishView() {
     canPublish,
     myShop,
     products,
+    orders,
     setActiveTab,
     setIsAuthModalOpen,
     uploadMediaFile,
@@ -58,6 +62,18 @@ export function PublishView() {
     openSubscriptionTab,
     notifyToast,
   } = useApp();
+
+  const videoUnlock = useMemo(
+    () =>
+      computeVideoUnlockStatus({
+        orders,
+        products,
+        shopId: myShop?.id,
+        ownerId: firebaseUser?.uid,
+        isAdmin,
+      }),
+    [orders, products, myShop?.id, firebaseUser?.uid, isAdmin],
+  );
 
   const isSubscriptionBlocked =
     userProfile?.role === 'merchant' &&
@@ -273,6 +289,13 @@ export function PublishView() {
   };
 
   const startVideoRecording = async () => {
+    if (!videoUnlock.unlocked) {
+      notifyToast(
+        `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+        'info',
+      );
+      return;
+    }
     if (typeof MediaRecorder === 'undefined') {
       notifyToast('L’enregistrement vidéo n’est pas pris en charge sur ce navigateur.', 'error');
       return;
@@ -341,6 +364,15 @@ export function PublishView() {
   const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>, expected: 'image' | 'video' | 'audio' | 'logo') => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
+
+    if (expected === 'video' && !videoUnlock.unlocked) {
+      notifyToast(
+        `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+        'info',
+      );
+      e.target.value = '';
+      return;
+    }
 
     if (expected === 'image' && imageUrls.length >= 3) {
       notifyToast('Maximum 3 photos par publication.', 'info');
@@ -423,6 +455,13 @@ export function PublishView() {
       return;
     }
     if (isVideoLink) {
+      if (!videoUnlock.unlocked) {
+        notifyToast(
+          `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+          'info',
+        );
+        return;
+      }
       setMediaType('video');
       setVideoUrl(trimmed);
       if (imageUrls.length === 0) {
@@ -571,6 +610,18 @@ export function PublishView() {
     const cleanVideoUrl = mediaType === 'video' ? clampStr(videoUrl, 300) : '';
     const cleanAudioUrl = clampStr(audioUrl, 300);
     const finalMediaType: 'image' | 'video' = cleanVideoUrl ? 'video' : 'image';
+
+    if (finalMediaType === 'video' && !videoUnlock.unlocked) {
+      const existingProd = editingId ? products.find((p) => p.id === editingId) : null;
+      const unchangedVideo = Boolean(existingProd && existingProd.videoUrl === cleanVideoUrl);
+      if (!unchangedVideo) {
+        notifyToast(
+          `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+          'error',
+        );
+        return;
+      }
+    }
 
     setSubmittingProduct(true);
     try {
@@ -982,24 +1033,97 @@ export function PublishView() {
               />
             </label>
 
-            <label
-              className={`min-h-[46px] px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:bg-emerald-50 hover:border-emerald-300 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
-                uploadingMedia ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
-              }`}
-            >
-              <Video className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Vidéo</span>
-              <input
-                type="file"
-                accept="video/*"
-                className="hidden"
-                onChange={(e) => handleGalleryUpload(e, 'video')}
-              />
-            </label>
+            {videoUnlock.unlocked ? (
+              <label
+                className={`min-h-[46px] px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:bg-emerald-50 hover:border-emerald-300 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                  uploadingMedia ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                }`}
+              >
+                <Video className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Vidéo</span>
+                <input
+                  type="file"
+                  accept="video/*"
+                  className="hidden"
+                  onChange={(e) => handleGalleryUpload(e, 'video')}
+                />
+              </label>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  notifyToast(
+                    `Débloquez la vidéo avec ${videoUnlock.minClients} clients (${videoUnlock.uniqueCustomers}/${videoUnlock.minClients}) ou ${videoUnlock.minLikes} « J’aime » (${videoUnlock.totalLikes}/${videoUnlock.minLikes}).`,
+                    'info',
+                  )
+                }
+                className="min-h-[46px] px-2.5 py-2.5 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 text-xs font-semibold text-amber-800 dark:text-amber-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Vidéo verrouillée</span>
+              </button>
+            )}
+          </div>
+
+          {/* Video Unlock Progress Status */}
+          <div
+            className={`rounded-xl border p-3.5 space-y-2.5 ${
+              videoUnlock.unlocked
+                ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/25'
+                : 'border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                {videoUnlock.unlocked ? (
+                  <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                )}
+                Publication vidéo : {videoUnlock.unlocked ? 'Débloquée' : 'Verrouillée'}
+              </span>
+              {!videoUnlock.unlocked && (
+                <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                  1 condition suffit
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Clients obtenus</span>
+                  <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
+                    {videoUnlock.uniqueCustomers} / {videoUnlock.minClients}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                    style={{ width: `${videoUnlock.clientsPct}%` }}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Mentions « J’aime »</span>
+                  <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
+                    {videoUnlock.totalLikes} / {videoUnlock.minLikes}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                    style={{ width: `${videoUnlock.likesPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-            <span>JPG, PNG, WebP ou vidéo MP4/WebM (max 15 Mo)</span>
+            <span>
+              {videoUnlock.unlocked ? 'JPG, PNG, WebP ou vidéo MP4/WebM' : 'Photos JPG, PNG, WebP'}
+            </span>
             <button
               type="button"
               onClick={() => setShowLinkInput((prev) => !prev)}
@@ -1056,16 +1180,17 @@ export function PublishView() {
                   <Camera className="w-4 h-4" />
                   Capturer
                 </button>
-                {!recordingVideo ? (
-                  <button
-                    type="button"
-                    onClick={startVideoRecording}
-                    className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <Video className="w-4 h-4" />
-                    Filmer
-                  </button>
-                ) : (
+                {videoUnlock.unlocked &&
+                  (!recordingVideo ? (
+                    <button
+                      type="button"
+                      onClick={startVideoRecording}
+                      className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Video className="w-4 h-4" />
+                      Filmer
+                    </button>
+                  ) : (
                   <button
                     type="button"
                     onClick={stopVideoRecording}
@@ -1074,7 +1199,7 @@ export function PublishView() {
                     <StopCircle className="w-4 h-4" />
                     Arrêter
                   </button>
-                )}
+                ))}
                 <button
                   type="button"
                   onClick={stopCamera}

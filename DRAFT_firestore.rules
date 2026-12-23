@@ -769,6 +769,13 @@ service cloud.firestore {
                 && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt'])
               ) ||
               (
+                existing().buyerId == request.auth.uid
+                && existing().orderStatus == 'delivered'
+                && existing().paymentStatus in ['pending', 'failed']
+                && incoming().paymentStatus == 'paid'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'updatedAt'])
+              ) ||
+              (
                 existing().shopOwnerId == request.auth.uid
                 && incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'courierId', 'courierName', 'updatedAt'])
               ) ||
@@ -836,6 +843,14 @@ service cloud.firestore {
             && existing().status == 'pending'
             && incoming().status == 'succeeded'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().buyerId == request.auth.uid
+            && existing().status in ['pending', 'failed']
+            && incoming().status == 'succeeded'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && exists(/databases/$(database)/documents/orders/$(existing().orderId))
+            && get(/databases/$(database)/documents/orders/$(existing().orderId)).data.orderStatus == 'delivered'
           ) ||
           (
             existing().shopOwnerId == request.auth.uid

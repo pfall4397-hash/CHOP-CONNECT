@@ -143,6 +143,8 @@ export function ProductMediaCarousel({
           <img
             src={current?.url || posterUrl}
             alt={`${title} (${index + 1}/${slides.length})`}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => current?.url && markBroken(current.url)}
             onClick={openLightbox}
