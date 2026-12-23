@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -17,6 +17,7 @@ import {
   ChevronDown,
   Send,
   Trash2,
+  Loader2,
 } from 'lucide-react';
 import {
   collection,
@@ -52,6 +53,8 @@ interface TikTokVideoFeedProps {
   localCommentsMap: Record<string, ProductComment[]>;
   onAddLocalComment: (productId: string, comment: ProductComment) => void;
   onDeleteLocalComment: (productId: string, commentId: string) => void;
+  hasMoreProducts?: boolean;
+  onLoadMoreProducts?: () => void;
 }
 
 function VideoCommentsSheet({
@@ -193,7 +196,7 @@ function VideoCommentsSheet({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5">
           {displayedComments.length === 0 ? (
             <p className="text-xs text-slate-500 text-center py-8">
               Aucun commentaire pour le moment.
@@ -226,7 +229,10 @@ function VideoCommentsSheet({
           )}
         </div>
 
-        <form onSubmit={handleSend} className="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
+        <form
+          onSubmit={handleSend}
+          className="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]"
+        >
           <input
             type="text"
             value={draft}
@@ -247,31 +253,12 @@ function VideoCommentsSheet({
   );
 }
 
-function VideoSlide({
-  product,
-  shop,
-  isActive,
-  isNear,
-  muted,
-  onToggleMute,
-  isLiked,
-  isFollowed,
-  isPersisted,
-  displayedLikesCount,
-  displayedCommentsCount,
-  canBuy,
-  shopAvatar,
-  onLike,
-  onFollow,
-  onOpenComments,
-  onShare,
-  onBuyNow,
-  onOpenShop,
-}: {
+interface VideoSlideProps {
   product: Product;
   shop: Shop;
   isActive: boolean;
-  isNear: boolean;
+  isPageVisible: boolean;
+  distanceFromActive: number;
   muted: boolean;
   onToggleMute: () => void;
   isLiked: boolean;
@@ -287,26 +274,72 @@ function VideoSlide({
   onShare: () => void;
   onBuyNow: () => void;
   onOpenShop: () => void;
-}) {
+  onEnded?: () => void;
+}
+
+const VideoSlide = React.memo(function VideoSlide({
+  product,
+  shop,
+  isActive,
+  isPageVisible,
+  distanceFromActive,
+  muted,
+  onToggleMute,
+  isLiked,
+  isFollowed,
+  isPersisted,
+  displayedLikesCount,
+  displayedCommentsCount,
+  canBuy,
+  shopAvatar,
+  onLike,
+  onFollow,
+  onOpenComments,
+  onShare,
+  onBuyNow,
+  onOpenShop,
+  onEnded,
+}: VideoSlideProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lastTapRef = useRef(0);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [pausedByUser, setPausedByUser] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
+  const [heartBurstKey, setHeartBurstKey] = useState(0);
 
   const src = resolveMediaUrl(product.videoUrl || '');
   const poster = resolveMediaUrl(product.imageUrl || '');
 
+  // Progressive loading: only attach <video> within 2 slides of the active video
+  // so mobile Safari/Android never choke on dozens of simultaneous decoders.
+  const shouldMountVideo = distanceFromActive <= 2;
+  const preloadMode: 'auto' | 'metadata' | 'none' =
+    isActive ? 'auto' : distanceFromActive === 1 ? 'metadata' : 'none';
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (isActive && !pausedByUser) {
+    if (isActive && isPageVisible && !pausedByUser) {
       video.muted = muted;
       const playPromise = video.play();
       if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {});
+        playPromise.catch(() => {
+          // If browser blocks unmuted autoplay, fallback to muted playback
+          if (!video.muted) {
+            video.muted = true;
+            video.play().catch(() => {});
+          }
+        });
       }
     } else {
       video.pause();
+      if (!isActive) {
+        setBuffering(false);
+      }
     }
-  }, [isActive, pausedByUser, muted]);
+  }, [isActive, isPageVisible, pausedByUser, muted, shouldMountVideo]);
 
   useEffect(() => {
     if (!isActive) {
@@ -314,7 +347,13 @@ function VideoSlide({
     }
   }, [isActive]);
 
-  const handleTogglePlay = () => {
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+    };
+  }, []);
+
+  const togglePlayPause = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
@@ -325,35 +364,99 @@ function VideoSlide({
       setPausedByUser(true);
       video.pause();
     }
+  }, [muted]);
+
+  const handleVideoSurfaceClick = () => {
+    const now = Date.now();
+    const delta = now - lastTapRef.current;
+    lastTapRef.current = now;
+
+    if (delta > 0 && delta < 280) {
+      if (tapTimerRef.current) {
+        clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      setHeartBurstKey((k) => k + 1);
+      if (!isLiked) {
+        onLike();
+      }
+      return;
+    }
+
+    tapTimerRef.current = setTimeout(() => {
+      togglePlayPause();
+      tapTimerRef.current = null;
+    }, 220);
+  };
+
+  const handleTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video || !video.duration || !Number.isFinite(video.duration)) return;
+    setProgressPct(Math.min(100, (video.currentTime / video.duration) * 100));
   };
 
   return (
-    <div className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-black overflow-hidden">
-      {/* Responsive portrait stage on desktop, full viewport on mobile */}
-      <div className="relative w-full h-full sm:max-w-[440px] lg:max-w-[460px] bg-black sm:rounded-none md:rounded-2xl overflow-hidden md:h-[calc(100dvh-2rem)] md:shadow-2xl">
-        <video
-          ref={videoRef}
-          src={src}
-          poster={poster}
-          playsInline
-          loop
-          muted={muted}
-          preload={isActive ? 'auto' : isNear ? 'metadata' : 'none'}
-          onClick={handleTogglePlay}
-          className="w-full h-full object-cover cursor-pointer"
-        />
+    <div className="relative w-full h-[100dvh] flex items-center justify-center bg-black overflow-hidden select-none">
+      {/* Fullscreen on Android/iPhone, centered vertical 9:16 stage on tablets/desktop */}
+      <div className="relative w-full h-full sm:max-w-[460px] md:max-w-[480px] bg-black md:rounded-2xl overflow-hidden md:h-[calc(100dvh-1.5rem)] md:shadow-2xl">
+        {shouldMountVideo ? (
+          <video
+            ref={videoRef}
+            src={src}
+            poster={poster}
+            playsInline
+            webkit-playsinline="true"
+            loop={!onEnded}
+            muted={muted}
+            preload={preloadMode}
+            onClick={handleVideoSurfaceClick}
+            onWaiting={() => isActive && setBuffering(true)}
+            onCanPlay={() => setBuffering(false)}
+            onPlaying={() => setBuffering(false)}
+            onTimeUpdate={handleTimeUpdate}
+            onEnded={onEnded}
+            className="w-full h-full object-cover cursor-pointer"
+          />
+        ) : (
+          <img
+            src={poster}
+            alt={product.title}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover opacity-85"
+          />
+        )}
+
+        {/* Double-tap heart burst */}
+        {heartBurstKey > 0 && (
+          <div
+            key={heartBurstKey}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center z-20"
+          >
+            <Heart className="w-24 h-24 text-rose-500 fill-rose-500 drop-shadow-2xl animate-chop-heart-pop" />
+          </div>
+        )}
 
         {/* Subtle gradient overlays for readability */}
         <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/70 to-transparent" />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/85 via-black/45 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-60 bg-gradient-to-t from-black/85 via-black/45 to-transparent" />
+
+        {/* Buffering spinner */}
+        {buffering && !pausedByUser && isActive && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+            <div className="w-12 h-12 rounded-full bg-black/45 backdrop-blur-sm flex items-center justify-center">
+              <Loader2 className="w-6 h-6 text-white animate-spin" />
+            </div>
+          </div>
+        )}
 
         {/* Pause indicator */}
         {pausedByUser && (
           <button
             type="button"
-            onClick={handleTogglePlay}
+            onClick={togglePlayPause}
             aria-label="Lire la vidéo"
-            className="absolute inset-0 m-auto w-16 h-16 rounded-full bg-black/50 backdrop-blur-sm text-white flex items-center justify-center"
+            className="absolute inset-0 m-auto w-16 h-16 rounded-full bg-black/50 backdrop-blur-sm text-white flex items-center justify-center z-10"
           >
             <Play className="w-8 h-8 fill-current ml-1" />
           </button>
@@ -367,13 +470,13 @@ function VideoSlide({
             onToggleMute();
           }}
           aria-label={muted ? 'Activer le son' : 'Couper le son'}
-          className="absolute top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-14 sm:right-4 min-h-[40px] min-w-[40px] rounded-full bg-black/45 backdrop-blur-sm text-white flex items-center justify-center hover:bg-black/65 transition-colors"
+          className="absolute top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-3.5 sm:right-4 min-h-[42px] min-w-[42px] rounded-full bg-black/45 backdrop-blur-sm text-white flex items-center justify-center hover:bg-black/65 transition-colors z-20"
         >
           {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
         </button>
 
         {/* Right vertical action rail */}
-        <div className="absolute right-3 bottom-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-28 flex flex-col items-center gap-4 z-10">
+        <div className="absolute right-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-24 flex flex-col items-center gap-4 z-10">
           {/* Merchant avatar + follow badge */}
           <div className="relative">
             <button
@@ -408,6 +511,7 @@ function VideoSlide({
           <button
             type="button"
             onClick={onLike}
+            aria-label="J'aime"
             className="flex flex-col items-center gap-1 text-white active:scale-90 transition-transform"
           >
             <span
@@ -423,6 +527,7 @@ function VideoSlide({
           <button
             type="button"
             onClick={onOpenComments}
+            aria-label="Commentaires"
             className="flex flex-col items-center gap-1 text-white active:scale-90 transition-transform"
           >
             <span className="w-11 h-11 rounded-full bg-black/45 backdrop-blur-sm flex items-center justify-center">
@@ -434,6 +539,7 @@ function VideoSlide({
           <button
             type="button"
             onClick={onShare}
+            aria-label="Partager"
             className="flex flex-col items-center gap-1 text-white active:scale-90 transition-transform"
           >
             <span className="w-11 h-11 rounded-full bg-black/45 backdrop-blur-sm flex items-center justify-center">
@@ -444,7 +550,7 @@ function VideoSlide({
         </div>
 
         {/* Bottom-left merchant & product overlay */}
-        <div className="absolute left-3.5 right-20 bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:bottom-5 z-10 text-white space-y-2">
+        <div className="absolute left-3.5 right-20 bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 z-10 text-white space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -495,7 +601,7 @@ function VideoSlide({
                 type="button"
                 disabled={product.stock <= 0}
                 onClick={onBuyNow}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-lg disabled:opacity-50"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-lg disabled:opacity-50"
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>{product.stock > 0 ? 'Acheter' : 'Épuisé'}</span>
@@ -504,17 +610,25 @@ function VideoSlide({
             <button
               type="button"
               onClick={onOpenShop}
-              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Store className="w-4 h-4" />
               <span>Boutique</span>
             </button>
           </div>
         </div>
+
+        {/* Thin bottom playback progress bar */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20 z-20">
+          <div
+            className="h-full bg-emerald-400 transition-[width] duration-150 ease-linear"
+            style={{ width: `${isActive ? progressPct : 0}%` }}
+          />
+        </div>
       </div>
     </div>
   );
-}
+});
 
 export function TikTokVideoFeed({
   open,
@@ -525,6 +639,8 @@ export function TikTokVideoFeed({
   localCommentsMap,
   onAddLocalComment,
   onDeleteLocalComment,
+  hasMoreProducts = false,
+  onLoadMoreProducts,
 }: TikTokVideoFeedProps) {
   const {
     shops,
@@ -540,26 +656,71 @@ export function TikTokVideoFeed({
   } = useApp();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const ratiosRef = useRef<Map<number, number>>(new Map());
+  const loadMoreRequestedRef = useRef(false);
+
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(true);
   const [commentsProduct, setCommentsProduct] = useState<Product | null>(null);
+  const [isPageVisible, setIsPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : !document.hidden,
+  );
+  const [showSwipeHint, setShowSwipeHint] = useState(true);
 
   const videoProducts = useMemo(
-    () => products.filter((p) => p.status !== 'archived' && p.mediaType === 'video' && Boolean(p.videoUrl)),
+    () =>
+      products.filter(
+        (p) =>
+          p.status !== 'archived' &&
+          Boolean(p.videoUrl) &&
+          (p.mediaType === 'video' || Boolean(p.videoUrl?.trim())),
+      ),
     [products],
   );
 
+  // Reset state & lock body scroll cleanly when opening fullscreen video mode
   useEffect(() => {
     if (!open) return;
     setActiveIndex(0);
     setCommentsProduct(null);
+    setShowSwipeHint(true);
+    ratiosRef.current.clear();
+    loadMoreRequestedRef.current = false;
+
     const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
     document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+
     return () => {
       document.body.style.overflow = prevOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
     };
   }, [open]);
 
+  // Auto-hide swipe hint after first swipe or 3.5 seconds
+  useEffect(() => {
+    if (!open || !showSwipeHint) return;
+    if (activeIndex > 0) {
+      setShowSwipeHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowSwipeHint(false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [open, activeIndex, showSwipeHint]);
+
+  // Pause automatically when switching tab/app on Android, iPhone, or desktop
+  useEffect(() => {
+    if (!open) return;
+    const handleVisibility = () => {
+      setIsPageVisible(!document.hidden);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [open]);
+
+  // Accurate IntersectionObserver tracking all slide ratios so fast swipes
+  // reliably activate the single visible video and pause every other video.
   useEffect(() => {
     if (!open || videoProducts.length === 0) return;
     const container = containerRef.current;
@@ -570,37 +731,83 @@ export function TikTokVideoFeed({
 
     const observer = new IntersectionObserver(
       (entries) => {
-        let bestIdx = activeIndex;
-        let bestRatio = 0;
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
-            bestRatio = entry.intersectionRatio;
-            const raw = (entry.target as HTMLElement).dataset.videoSlide;
-            if (raw !== undefined) bestIdx = Number(raw);
+          const raw = (entry.target as HTMLElement).dataset.videoSlide;
+          if (raw === undefined) continue;
+          const idx = Number(raw);
+          if (!Number.isNaN(idx)) {
+            ratiosRef.current.set(idx, entry.isIntersecting ? entry.intersectionRatio : 0);
           }
         }
-        if (bestRatio >= 0.55) {
-          setActiveIndex(bestIdx);
+        let bestIdx = -1;
+        let bestRatio = 0;
+        ratiosRef.current.forEach((ratio, idx) => {
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestIdx = idx;
+          }
+        });
+        if (bestIdx >= 0 && bestRatio >= 0.55) {
+          setActiveIndex((prev) => (prev === bestIdx ? prev : bestIdx));
         }
       },
-      { root: container, threshold: [0.55, 0.75] },
+      { root: container, threshold: [0, 0.25, 0.55, 0.75, 0.95] },
     );
 
     slides.forEach((s) => observer.observe(s));
     return () => observer.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, videoProducts.length]);
 
-  const scrollToIndex = (nextIdx: number) => {
-    const container = containerRef.current;
-    if (!container) return;
-    const clamped = Math.max(0, Math.min(videoProducts.length - 1, nextIdx));
-    const slide = container.querySelector<HTMLElement>(`[data-video-slide="${clamped}"]`);
-    if (slide) {
-      slide.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Progressively request next page of products when approaching the end of the feed
+  useEffect(() => {
+    if (!open || !hasMoreProducts || !onLoadMoreProducts) return;
+    if (videoProducts.length === 0) return;
+    if (activeIndex >= videoProducts.length - 2 && !loadMoreRequestedRef.current) {
+      loadMoreRequestedRef.current = true;
+      onLoadMoreProducts();
     }
-  };
+  }, [open, activeIndex, videoProducts.length, hasMoreProducts, onLoadMoreProducts]);
 
+  useEffect(() => {
+    loadMoreRequestedRef.current = false;
+  }, [videoProducts.length]);
+
+  const scrollToIndex = useCallback(
+    (nextIdx: number) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const clamped = Math.max(0, Math.min(videoProducts.length - 1, nextIdx));
+      const slide = container.querySelector<HTMLElement>(`[data-video-slide="${clamped}"]`);
+      if (slide) {
+        slide.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+    [videoProducts.length],
+  );
+
+  // Sync active index fallback for browsers where snap settles abruptly
+  const handleScrollEndFallback = useCallback(() => {
+    const container = containerRef.current;
+    if (!container || container.clientHeight <= 0) return;
+    const estimated = Math.round(container.scrollTop / container.clientHeight);
+    if (estimated >= 0 && estimated < videoProducts.length) {
+      setActiveIndex((prev) => (prev === estimated ? prev : estimated));
+    }
+  }, [videoProducts.length]);
+
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleScroll = useCallback(() => {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(handleScrollEndFallback, 120);
+  }, [handleScrollEndFallback]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
+
+  // Keyboard navigation on desktop/tablets with keyboard
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -610,18 +817,17 @@ export function TikTokVideoFeed({
       }
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'ArrowDown') {
+      } else if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J') {
         e.preventDefault();
         scrollToIndex(activeIndex + 1);
-      } else if (e.key === 'ArrowUp') {
+      } else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         scrollToIndex(activeIndex - 1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, activeIndex, commentsProduct, videoProducts.length]);
+  }, [open, activeIndex, commentsProduct, onClose, scrollToIndex]);
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -629,23 +835,25 @@ export function TikTokVideoFeed({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Fil vidéo plein écran"
-      className="fixed inset-0 z-[110] bg-black"
+      aria-label="Fil vidéo plein écran CHOP"
+      className="fixed inset-0 z-[110] bg-black overscroll-none"
     >
-      {/* Top close button */}
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Quitter le mode vidéo"
-        className="fixed top-[calc(0.85rem+env(safe-area-inset-top,0px))] left-3.5 sm:left-5 z-20 min-h-[42px] px-3 rounded-full bg-black/50 backdrop-blur-sm text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-black/70 transition-colors"
-      >
-        <X className="w-5 h-5" />
-        <span className="hidden sm:inline">Fermer</span>
-      </button>
+      {/* Top bar: close button */}
+      <div className="fixed top-[calc(0.85rem+env(safe-area-inset-top,0px))] left-3.5 sm:left-5 z-30 flex items-center gap-2 pointer-events-none">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Quitter le mode vidéo"
+          className="pointer-events-auto min-h-[42px] px-3 rounded-full bg-black/50 backdrop-blur-sm text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-black/70 transition-colors"
+        >
+          <X className="w-5 h-5" />
+          <span className="hidden sm:inline">Fermer</span>
+        </button>
+      </div>
 
-      {/* Desktop vertical arrow controls */}
+      {/* Tablet / Desktop vertical arrow controls */}
       {videoProducts.length > 1 && (
-        <div className="hidden md:flex fixed right-6 top-1/2 -translate-y-1/2 z-20 flex-col gap-3">
+        <div className="hidden md:flex fixed right-6 top-1/2 -translate-y-1/2 z-30 flex-col gap-3">
           <button
             type="button"
             disabled={activeIndex <= 0}
@@ -685,7 +893,8 @@ export function TikTokVideoFeed({
       ) : (
         <div
           ref={containerRef}
-          className="w-full h-[100dvh] overflow-y-scroll snap-y snap-mandatory scroll-smooth no-scrollbar"
+          onScroll={handleScroll}
+          className="tiktok-scroll-container w-full h-[100dvh] overflow-y-auto no-scrollbar"
         >
           {videoProducts.map((product, idx) => {
             const matchedShop = shops.find((s) => s.id === product.shopId);
@@ -717,12 +926,17 @@ export function TikTokVideoFeed({
             );
 
             return (
-              <div key={product.id} data-video-slide={idx}>
+              <div
+                key={product.id}
+                data-video-slide={idx}
+                className="w-full h-[100dvh] snap-start snap-always shrink-0"
+              >
                 <VideoSlide
                   product={product}
                   shop={resolvedShop}
                   isActive={idx === activeIndex}
-                  isNear={Math.abs(idx - activeIndex) <= 1}
+                  isPageVisible={isPageVisible && !commentsProduct}
+                  distanceFromActive={Math.abs(idx - activeIndex)}
                   muted={muted}
                   onToggleMute={() => setMuted((m) => !m)}
                   isLiked={isLiked}
@@ -744,10 +958,23 @@ export function TikTokVideoFeed({
                     onClose();
                     setSelectedShopView(resolvedShop);
                   }}
+                  onEnded={
+                    idx < videoProducts.length - 1
+                      ? () => scrollToIndex(idx + 1)
+                      : undefined
+                  }
                 />
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Subtle swipe-up onboarding hint on first video */}
+      {showSwipeHint && videoProducts.length > 1 && activeIndex === 0 && (
+        <div className="pointer-events-none fixed bottom-[calc(0.9rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-3 py-1 rounded-full bg-black/55 backdrop-blur-sm text-white/95 text-[11px] font-medium animate-chop-swipe-hint">
+          <ChevronUp className="w-3.5 h-3.5" />
+          <span>Glissez vers le haut</span>
         </div>
       )}
 

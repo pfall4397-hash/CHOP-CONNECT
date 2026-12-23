@@ -43,6 +43,51 @@
   scrollbar-width: none;
 }
 
+.tiktok-scroll-container {
+  scroll-snap-type: y mandatory;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+@keyframes chop-heart-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  70% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.35) translateY(-18px);
+  }
+}
+
+.animate-chop-heart-pop {
+  animation: chop-heart-pop 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes chop-swipe-hint {
+  0%, 100% {
+    transform: translateY(0);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(-6px);
+    opacity: 1;
+  }
+}
+
+.animate-chop-swipe-hint {
+  animation: chop-swipe-hint 1.5s ease-in-out infinite;
+}
+
 /* Custom sleek scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

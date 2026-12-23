@@ -869,6 +869,8 @@ export function HomeFeedView() {
         localCommentsMap={localCommentsMap}
         onAddLocalComment={handleAddLocalComment}
         onDeleteLocalComment={handleDeleteLocalComment}
+        hasMoreProducts={hasMoreProducts}
+        onLoadMoreProducts={() => void loadMoreProducts()}
       />
     </div>
   );
