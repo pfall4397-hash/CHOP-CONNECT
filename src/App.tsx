@@ -239,7 +239,7 @@ function MainShell() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-10">
+      <main className="flex-1 max-w-7xl w-full min-w-0 overflow-x-clip mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-10">
         {activeTab === 'accueil' && <HomeFeedView />}
         {activeTab === 'recherche' && <SearchView />}
         {activeTab === 'publier' && <PublishView />}

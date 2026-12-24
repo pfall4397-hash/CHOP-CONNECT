@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Package, ShoppingBag, Volume2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Package, Play, ShoppingBag, Volume2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { DEFAULT_PRODUCT_PLACEHOLDER, resolveMediaUrl } from '../utils/format';
 
 interface ProductMediaCarouselProps {
@@ -123,14 +123,59 @@ export function ProductMediaCarousel({
     <>
       <div className={`relative w-full h-full overflow-hidden group select-none ${className}`}>
         {current?.kind === 'video' ? (
-          <video
-            src={current.url}
-            poster={posterUrl}
-            controls
-            playsInline
-            preload="metadata"
-            className="w-full h-full object-cover bg-black"
-          />
+          overlayLayout ? (
+            <div
+              onClick={openLightbox}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setZoomed(false);
+                  setLightboxOpen(true);
+                }
+              }}
+              aria-label={`Lire la vidéo ${title}`}
+              className="relative w-full h-full bg-black cursor-pointer"
+            >
+              {imageUrl && posterUrl !== DEFAULT_PRODUCT_PLACEHOLDER && !failedUrls.has(posterUrl) ? (
+                <img
+                  src={posterUrl}
+                  alt={title}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={() => markBroken(posterUrl)}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                />
+              ) : (
+                <video
+                  src={current.url}
+                  preload="metadata"
+                  muted
+                  playsInline
+                  className="w-full h-full object-cover bg-black pointer-events-none"
+                />
+              )}
+              <button
+                type="button"
+                onClick={openLightbox}
+                aria-label={`Lire la vidéo ${title}`}
+                className="absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-20 w-14 h-14 rounded-full bg-black/55 hover:bg-emerald-500 text-white border border-white/35 backdrop-blur-sm flex items-center justify-center transition-colors shadow-lg"
+              >
+                <Play className="w-6 h-6 fill-current ml-0.5" />
+              </button>
+            </div>
+          ) : (
+            <video
+              src={current.url}
+              poster={posterUrl}
+              controls
+              playsInline
+              preload="metadata"
+              className="w-full h-full object-cover bg-black"
+            />
+          )
         ) : isCurrentBroken ? (
           <div
             onClick={openLightbox}

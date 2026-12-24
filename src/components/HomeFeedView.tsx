@@ -511,24 +511,24 @@ export function HomeFeedView() {
   return (
     <div className="space-y-6 sm:space-y-8">
       {/* Compact Storefront Hero Anchor */}
-      <section className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-white">
+      <section className="relative w-full min-w-0 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-white">
         <img
           src={HERO_BANNER_IMAGE}
           alt="Boutiques et créateurs du Sénégal sur SHOP CONNECT"
           className="absolute inset-0 w-full h-full object-cover opacity-55"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/70 to-slate-950/35" />
-        <div className="relative p-5 sm:p-7 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight leading-tight">
+        <div className="relative w-full min-w-0 p-4 sm:p-6 md:p-7 flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl min-w-0">
+            <h1 className="font-display text-xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight leading-tight break-words">
               Le commerce sénégalais en direct
             </h1>
-            <p className="text-xs sm:text-sm text-slate-200 max-w-xl">
+            <p className="text-xs sm:text-sm text-slate-200 max-w-xl break-words">
               {shops.length} boutiques · Wave Business &amp; Paiement à la livraison
             </p>
           </div>
           {(!firebaseUser || canPublish) && (
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -538,11 +538,11 @@ export function HomeFeedView() {
                     setActiveTab('publier');
                   }
                 }}
-                className="min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                className="w-full sm:w-auto justify-center min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
               >
-                <Store className="w-4 h-4" />
+                <Store className="w-4 h-4 shrink-0" />
                 <span>{myShop ? 'Publier un produit' : 'Ouvrir ma boutique'}</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
           )}
@@ -637,33 +637,20 @@ export function HomeFeedView() {
               nowMs,
             );
 
-            const hasVideoSlide = product.mediaType === 'video' && Boolean(product.videoUrl);
-            const useImageOverlay = !hasVideoSlide;
+            const useImageOverlay = true;
 
             return (
               <article
                 key={product.id}
                 id={`product-${product.id}`}
-                className={`relative flex flex-col h-full border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden transition-transform hover:-translate-y-0.5 ${
-                  useImageOverlay
-                    ? 'min-h-[430px] sm:min-h-[470px] bg-slate-950'
-                    : 'bg-white dark:bg-slate-900'
-                }`}
+                className="relative flex flex-col h-full min-h-[430px] sm:min-h-[470px] bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden transition-transform hover:-translate-y-0.5"
               >
                 {/* Merchant Header */}
-                <div
-                  className={`flex items-center justify-between gap-2 px-3.5 sm:px-4 py-3 shrink-0 ${
-                    useImageOverlay
-                      ? 'relative z-10 bg-gradient-to-b from-black/70 via-black/35 to-transparent pointer-events-none'
-                      : ''
-                  }`}
-                >
+                <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 sm:px-4 py-3 shrink-0 bg-gradient-to-b from-black/45 to-transparent pointer-events-none">
                   <button
                     type="button"
                     onClick={() => setSelectedShopView(resolvedShop)}
-                    className={`flex items-center gap-2.5 sm:gap-3 text-left min-w-0 group ${
-                      useImageOverlay ? 'pointer-events-auto' : ''
-                    }`}
+                    className="flex items-center gap-2.5 sm:gap-3 text-left min-w-0 group pointer-events-auto"
                   >
                     <img
                       src={shopAvatar}
@@ -677,38 +664,18 @@ export function HomeFeedView() {
                           target.src = DEFAULT_SHOP_PLACEHOLDER;
                         }
                       }}
-                      className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover shrink-0 ${
-                        useImageOverlay
-                          ? 'border border-white/40 shadow-sm'
-                          : 'border border-slate-200 dark:border-slate-700'
-                      }`}
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover shrink-0 border border-white/40 shadow-sm"
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span
-                          className={`text-xs sm:text-sm font-bold truncate ${
-                            useImageOverlay
-                              ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] group-hover:text-emerald-300'
-                              : 'text-slate-900 dark:text-slate-100 group-hover:text-emerald-600'
-                          }`}
-                        >
+                        <span className="text-xs sm:text-sm font-bold truncate text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] group-hover:text-emerald-300">
                           {product.shopName}
                         </span>
                         {(resolvedShop.isVerified || product.shopVerified) && (
-                          <CheckCircle2
-                            className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
-                              useImageOverlay ? 'text-emerald-400 drop-shadow-sm' : 'text-emerald-600'
-                            }`}
-                          />
+                          <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-emerald-400 drop-shadow-sm" />
                         )}
                       </div>
-                      <div
-                        className={`text-[11px] sm:text-xs flex items-center gap-1.5 truncate ${
-                          useImageOverlay
-                            ? 'text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
+                      <div className="text-[11px] sm:text-xs flex items-center gap-1.5 truncate text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
                         <span className="truncate">{resolvedShop.city || 'Dakar'}</span>
                         <span aria-hidden="true">·</span>
                         <span className="truncate">{product.category}</span>
@@ -716,22 +683,14 @@ export function HomeFeedView() {
                     </div>
                   </button>
 
-                  <div
-                    className={`flex items-center gap-1 shrink-0 ${
-                      useImageOverlay ? 'pointer-events-auto' : ''
-                    }`}
-                  >
+                  <div className="flex items-center gap-1 shrink-0 pointer-events-auto">
                     <button
                       type="button"
                       onClick={() => toggleFollowShop(resolvedShop)}
                       className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
-                        useImageOverlay
-                          ? isFollowed
-                            ? 'bg-emerald-600/85 text-white border border-emerald-400/50 backdrop-blur-sm'
-                            : 'bg-black/40 hover:bg-black/60 text-white border border-white/25 backdrop-blur-sm'
-                          : isFollowed
-                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        isFollowed
+                          ? 'bg-emerald-600/85 text-white border border-emerald-400/50 backdrop-blur-sm'
+                          : 'bg-black/35 hover:bg-black/55 text-white border border-white/25 backdrop-blur-sm'
                       }`}
                     >
                       {isFollowed ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
@@ -742,25 +701,15 @@ export function HomeFeedView() {
                       onClick={() => handleReportProduct(product)}
                       title="Signaler ce produit"
                       aria-label="Signaler"
-                      className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg ${
-                        useImageOverlay
-                          ? 'text-white/85 hover:text-rose-300 hover:bg-black/35'
-                          : 'text-slate-400 hover:text-rose-600'
-                      }`}
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-white/90 hover:text-rose-300 hover:bg-black/30 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]"
                     >
                       <Flag className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* Unobstructed Media Showcase */}
-                <div
-                  className={
-                    useImageOverlay
-                      ? 'absolute inset-0 w-full h-full z-0 bg-slate-950 overflow-hidden'
-                      : 'relative w-full bg-slate-100 dark:bg-slate-950 aspect-[4/3] overflow-hidden shrink-0'
-                  }
-                >
+                {/* Unobstructed Full-Bleed Media Showcase */}
+                <div className="absolute inset-0 w-full h-full z-0 bg-slate-950 overflow-hidden">
                   <ProductMediaCarousel
                     title={product.title}
                     mediaType={product.mediaType}
@@ -774,70 +723,30 @@ export function HomeFeedView() {
                   />
                 </div>
 
-                {/* Content & Clean Purchase Module */}
-                <div
-                  className={
-                    useImageOverlay
-                      ? 'relative z-10 mt-auto p-4 pt-20 flex flex-col justify-end gap-3 bg-gradient-to-t from-black/80 via-black/40 to-transparent pointer-events-none'
-                      : 'p-4 flex-1 flex flex-col justify-between gap-3'
-                  }
-                >
+                {/* Transparent Content & Clean Purchase Module */}
+                <div className="relative z-10 mt-auto p-4 pt-4 flex flex-col justify-end gap-3 bg-transparent pointer-events-none">
                   <div className="space-y-1.5">
                     <div className="flex items-baseline justify-between gap-2">
-                      <p
-                        className={`text-base sm:text-lg font-mono-num font-bold ${
-                          useImageOverlay
-                            ? 'text-emerald-300 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
-                            : 'text-emerald-600 dark:text-emerald-400'
-                        }`}
-                      >
+                      <p className="text-base sm:text-lg font-mono-num font-bold text-emerald-300 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_10px_rgba(0,0,0,0.75)]">
                         {formatXOF(product.price)}
                       </p>
                       <span
-                        className={`text-[11px] font-medium tabular-nums shrink-0 ${
-                          product.stock > 0
-                            ? useImageOverlay
-                              ? 'text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
-                              : 'text-slate-500 dark:text-slate-400'
-                            : useImageOverlay
-                              ? 'text-rose-300 font-semibold drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
-                              : 'text-rose-600 dark:text-rose-400 font-semibold'
+                        className={`text-[11px] font-medium tabular-nums shrink-0 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_8px_rgba(0,0,0,0.75)] ${
+                          product.stock > 0 ? 'text-white/95' : 'text-rose-300 font-semibold'
                         }`}
                       >
                         {product.stock > 0 ? `${product.stock} en stock` : 'Rupture de stock'}
                       </span>
                     </div>
-                    <h2
-                      className={`text-sm sm:text-base font-bold line-clamp-2 ${
-                        useImageOverlay
-                          ? 'text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]'
-                          : 'text-slate-900 dark:text-slate-100'
-                      }`}
-                    >
+                    <h2 className="text-sm sm:text-base font-bold line-clamp-2 text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_10px_rgba(0,0,0,0.8)]">
                       {product.title}
                     </h2>
-                    <p
-                      className={`text-xs sm:text-sm leading-relaxed line-clamp-2 ${
-                        useImageOverlay
-                          ? 'text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
+                    <p className="text-xs sm:text-sm leading-relaxed line-clamp-2 text-white/95 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_8px_rgba(0,0,0,0.75)]">
                       {product.description}
                     </p>
                     {publishedMeta && (
-                      <div
-                        className={`flex items-center gap-1.5 text-[11px] pt-0.5 ${
-                          useImageOverlay
-                            ? 'text-white/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        <Clock
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            useImageOverlay ? 'text-white/75' : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        />
+                      <div className="flex items-center gap-1.5 text-[11px] pt-0.5 text-white/85 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_8px_rgba(0,0,0,0.75)]">
+                        <Clock className="w-3.5 h-3.5 shrink-0 text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
                         <time dateTime={publishedMeta.iso} title={publishedMeta.fullTitle} className="truncate tabular-nums">
                           Publié {publishedMeta.relativeLabel} · {publishedMeta.timeLabel}
                         </time>
@@ -845,13 +754,7 @@ export function HomeFeedView() {
                     )}
                   </div>
 
-                  <div
-                    className={`space-y-2.5 pt-2.5 border-t ${
-                      useImageOverlay
-                        ? 'border-white/20 pointer-events-auto'
-                        : 'border-slate-100 dark:border-slate-800/80'
-                    }`}
-                  >
+                  <div className="space-y-2.5 pt-2.5 border-t border-white/25 pointer-events-auto">
                     {/* Minimalist Social Utility Bar */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1">
@@ -919,11 +822,7 @@ export function HomeFeedView() {
                             type="button"
                             onClick={() => handleBuyNow(product)}
                             disabled={product.stock <= 0}
-                            className={`flex-1 min-h-[42px] px-4 py-2 rounded-xl text-white text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 whitespace-nowrap ${
-                              useImageOverlay
-                                ? 'bg-emerald-500 hover:bg-emerald-400 shadow-md shadow-black/25'
-                                : 'bg-emerald-600 hover:bg-emerald-700'
-                            }`}
+                            className="flex-1 min-h-[42px] px-4 py-2 rounded-xl text-white text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 whitespace-nowrap bg-emerald-500 hover:bg-emerald-400 shadow-md shadow-black/25"
                           >
                             <ShoppingBag className="w-4 h-4 shrink-0" />
                             <span>{product.stock > 0 ? 'Acheter' : 'Épuisé'}</span>
@@ -934,11 +833,7 @@ export function HomeFeedView() {
                             disabled={product.stock <= 0}
                             aria-label="Ajouter au panier"
                             title="Ajouter au panier"
-                            className={`min-h-[42px] px-3.5 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors ${
-                              useImageOverlay
-                                ? 'bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white'
-                                : 'border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                            }`}
+                            className="min-h-[42px] px-3.5 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors bg-black/30 hover:bg-black/45 backdrop-blur-[2px] border border-white/30 text-white"
                           >
                             <ShoppingCart className="w-4 h-4 shrink-0" />
                             <span>Panier</span>
@@ -950,11 +845,9 @@ export function HomeFeedView() {
                         onClick={() => openChatWithMerchant(resolvedShop, product)}
                         aria-label={`Discuter avec ${product.shopName}`}
                         title="Discuter avec le vendeur"
-                        className={`min-h-[42px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors ${
-                          useImageOverlay
-                            ? 'bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white'
-                            : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        } ${canBuy ? 'min-w-[42px] px-2.5 shrink-0' : 'flex-1 px-4'}`}
+                        className={`min-h-[42px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors bg-black/30 hover:bg-black/45 backdrop-blur-[2px] border border-white/30 text-white ${
+                          canBuy ? 'min-w-[42px] px-2.5 shrink-0' : 'flex-1 px-4'
+                        }`}
                       >
                         <MessageSquare className="w-4 h-4 shrink-0" />
                         {!canBuy && <span>Contacter la boutique</span>}
