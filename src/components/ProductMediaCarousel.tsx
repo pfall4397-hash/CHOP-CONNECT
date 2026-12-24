@@ -14,6 +14,7 @@ interface ProductMediaCarouselProps {
   compact?: boolean;
   priceLabel?: string;
   onBuyNow?: () => void;
+  overlayLayout?: boolean;
 }
 
 export function ProductMediaCarousel({
@@ -27,6 +28,7 @@ export function ProductMediaCarousel({
   compact = false,
   priceLabel,
   onBuyNow,
+  overlayLayout = false,
 }: ProductMediaCarouselProps) {
   const slides = useMemo(() => {
     const items: { kind: 'video' | 'image'; url: string }[] = [];
@@ -159,11 +161,15 @@ export function ProductMediaCarousel({
             onClick={openLightbox}
             aria-label="Voir de près"
             title="Voir de près"
-            className={`absolute top-2.5 left-2.5 z-10 flex items-center justify-center rounded-full bg-black/50 hover:bg-black/75 text-white backdrop-blur-sm transition-opacity opacity-90 sm:opacity-0 sm:group-hover:opacity-100 ${
-              compact ? 'w-8 h-8' : 'w-9 h-9'
+            className={`absolute ${
+              overlayLayout
+                ? 'top-[66px] left-3 z-20 opacity-0 sm:group-hover:opacity-90 focus-visible:opacity-100'
+                : 'top-2.5 left-2.5 z-10 opacity-90 sm:opacity-0 sm:group-hover:opacity-100'
+            } flex items-center justify-center rounded-full bg-black/45 hover:bg-black/70 text-white backdrop-blur-sm transition-opacity ${
+              compact ? 'w-8 h-8' : 'w-8 h-8'
             }`}
           >
-            <ZoomIn className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+            <ZoomIn className="w-3.5 h-3.5" />
           </button>
         )}
 
@@ -173,31 +179,43 @@ export function ProductMediaCarousel({
               type="button"
               onClick={goPrev}
               aria-label="Photo précédente"
-              className={`absolute left-2 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center rounded-full bg-black/55 hover:bg-black/80 text-white backdrop-blur-sm transition-colors ${
-                compact ? 'w-8 h-8' : 'min-h-[40px] min-w-[40px]'
+              className={`absolute left-2.5 ${
+                overlayLayout ? 'top-[38%] z-20' : 'top-1/2 z-10'
+              } -translate-y-1/2 flex items-center justify-center rounded-full bg-black/45 hover:bg-black/75 text-white backdrop-blur-sm transition-colors ${
+                compact ? 'w-8 h-8' : 'w-9 h-9'
               }`}
             >
-              <ChevronLeft className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+              <ChevronLeft className={compact ? 'w-4 h-4' : 'w-4.5 h-4.5'} />
             </button>
 
             <button
               type="button"
               onClick={goNext}
               aria-label="Photo suivante"
-              className={`absolute right-2 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center rounded-full bg-black/55 hover:bg-black/80 text-white backdrop-blur-sm transition-colors ${
-                compact ? 'w-8 h-8' : 'min-h-[40px] min-w-[40px]'
+              className={`absolute right-2.5 ${
+                overlayLayout ? 'top-[38%] z-20' : 'top-1/2 z-10'
+              } -translate-y-1/2 flex items-center justify-center rounded-full bg-black/45 hover:bg-black/75 text-white backdrop-blur-sm transition-colors ${
+                compact ? 'w-8 h-8' : 'w-9 h-9'
               }`}
             >
-              <ChevronRight className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+              <ChevronRight className={compact ? 'w-4 h-4' : 'w-4.5 h-4.5'} />
             </button>
 
-            {/* Top-right slide counter */}
-            <div className="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-lg bg-black/60 text-white text-[11px] font-mono-num backdrop-blur-sm">
+            {/* Slide counter */}
+            <div
+              className={`absolute ${
+                overlayLayout ? 'top-[66px] right-3 z-20' : 'top-2.5 right-2.5 z-10'
+              } px-2 py-0.5 rounded-full bg-black/50 text-white text-[11px] font-mono-num backdrop-blur-sm`}
+            >
               {index + 1}/{slides.length}
             </div>
 
             {current?.kind !== 'video' && (
-              <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm">
+              <div
+                className={`absolute ${
+                  overlayLayout ? 'top-[69px] z-20' : 'bottom-2.5 z-10'
+                } left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/40 backdrop-blur-sm`}
+              >
                 {slides.map((_, i) => (
                   <button
                     key={i}
@@ -221,7 +239,11 @@ export function ProductMediaCarousel({
           <div
             onClick={(e) => e.stopPropagation()}
             className={`absolute left-2 right-2 z-20 flex items-center gap-2 rounded-xl bg-black/75 backdrop-blur-sm px-2.5 py-1.5 text-white ${
-              hasMultiple && current?.kind !== 'video' ? 'bottom-9' : 'bottom-2'
+              overlayLayout
+                ? 'top-[104px]'
+                : hasMultiple && current?.kind !== 'video'
+                  ? 'bottom-9'
+                  : 'bottom-2'
             }`}
           >
             <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
