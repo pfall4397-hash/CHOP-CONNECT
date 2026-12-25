@@ -5,15 +5,21 @@ import {
   Mail,
   Phone,
   User as UserIcon,
-  Store,
-  ShoppingBag,
   ArrowRight,
   MailCheck,
   ExternalLink,
+  MapPin,
+  Sparkles,
 } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { useApp } from '../context/AppContext';
 import type { UserRole } from '../types/shopconnect';
+import {
+  REGION_NAMES,
+  getCommunes,
+  getDepartments,
+  getQuartiers,
+} from '../data/senegalLocations';
 
 const FIREBASE_AUTHORIZED_DOMAINS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
@@ -73,14 +79,49 @@ export function AuthModal() {
   } = useApp();
 
   const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'verify-email'>('login');
-  const [role, setRole] = useState<UserRole>('client');
+  const [role] = useState<UserRole>('client');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('+221 ');
   const [password, setPassword] = useState('');
+  const [region, setRegion] = useState('Dakar');
+  const [department, setDepartment] = useState('Dakar');
+  const [commune, setCommune] = useState('Dakar-Plateau');
+  const [quartier, setQuartier] = useState('Plateau');
   const [verifyInfoMsg, setVerifyInfoMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const availableDepartments = getDepartments(region);
+  const availableCommunes = getCommunes(region, department);
+  const availableQuartiers = getQuartiers(region, department, commune);
+
+  const handleRegionChange = (nextRegion: string) => {
+    setRegion(nextRegion);
+    const depts = getDepartments(nextRegion);
+    const nextDept = depts[0] || '';
+    setDepartment(nextDept);
+    const comms = getCommunes(nextRegion, nextDept);
+    const nextComm = comms[0] || '';
+    setCommune(nextComm);
+    const quarts = getQuartiers(nextRegion, nextDept, nextComm);
+    setQuartier(quarts[0] || '');
+  };
+
+  const handleDepartmentChange = (nextDept: string) => {
+    setDepartment(nextDept);
+    const comms = getCommunes(region, nextDept);
+    const nextComm = comms[0] || '';
+    setCommune(nextComm);
+    const quarts = getQuartiers(region, nextDept, nextComm);
+    setQuartier(quarts[0] || '');
+  };
+
+  const handleCommuneChange = (nextComm: string) => {
+    setCommune(nextComm);
+    const quarts = getQuartiers(region, department, nextComm);
+    setQuartier(quarts[0] || '');
+  };
 
   useEffect(() => {
     if (!isAuthModalOpen) {
@@ -134,7 +175,21 @@ export function AuthModal() {
         if (!displayName.trim() || !email.trim() || password.length < 6) {
           throw new Error('Nom complet, e-mail et mot de passe (6+ caractères) requis.');
         }
-        await registerWithEmail({ displayName, email, phone, password, role });
+        if (!region || !commune) {
+          throw new Error('Veuillez sélectionner votre région et votre commune.');
+        }
+        await registerWithEmail({
+          displayName,
+          email,
+          phone,
+          password,
+          role,
+          region,
+          department,
+          commune,
+          quartier,
+          city: commune || region,
+        });
         setMode('verify-email');
         setVerifyInfoMsg(
           `Un lien de confirmation vient d’être envoyé à ${email.trim()}. Ouvrez votre boîte e-mail, validez le lien puis cliquez sur « J’ai validé le lien ».`,
@@ -191,7 +246,7 @@ export function AuthModal() {
             type="button"
             onClick={() => setIsAuthModalOpen(false)}
             aria-label="Fermer"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+            className="glass-icon-btn h-10 w-10"
           >
             <X className="w-5 h-5" />
           </button>
@@ -275,36 +330,16 @@ export function AuthModal() {
             </div>
           ) : (
             <>
-              {/* Account Type Selector */}
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
-                  Type de compte
-                </label>
-                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setRole('client')}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                      role === 'client'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    <ShoppingBag className="w-4 h-4" />
-                    Client
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRole('merchant')}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                      role === 'merchant'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    <Store className="w-4 h-4" />
-                    Commerçant
-                  </button>
+              {/* Unified Account Notice */}
+              <div className="p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-900 flex items-start gap-2.5">
+                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">
+                    Un seul compte pour acheter et vendre
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Commandez chez les commerçants de votre ville et ouvrez votre propre boutique à tout moment.
+                  </p>
                 </div>
               </div>
 
@@ -315,7 +350,7 @@ export function AuthModal() {
                 disabled={loading}
                 className="w-full h-11 flex items-center justify-center gap-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors disabled:opacity-60"
               >
-                <span>Continuer avec Google ({role === 'merchant' ? 'Commerçant' : 'Client'})</span>
+                <span>Continuer avec Google</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -374,6 +409,64 @@ export function AuthModal() {
                           placeholder="+221 77 000 00 00"
                           className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         />
+                      </div>
+                    </div>
+
+                    {/* Localisation hiérarchique obligatoire */}
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                      <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                        Votre localisation locale (modifiable dans le profil)
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Région</label>
+                          <select
+                            value={region}
+                            onChange={(e) => handleRegionChange(e.target.value)}
+                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          >
+                            {REGION_NAMES.map((r) => (
+                              <option key={r} value={r}>{r}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Département</label>
+                          <select
+                            value={department}
+                            onChange={(e) => handleDepartmentChange(e.target.value)}
+                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          >
+                            {availableDepartments.map((d) => (
+                              <option key={d} value={d}>{d}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Commune</label>
+                          <select
+                            value={commune}
+                            onChange={(e) => handleCommuneChange(e.target.value)}
+                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          >
+                            {availableCommunes.map((c) => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Quartier</label>
+                          <select
+                            value={quartier}
+                            onChange={(e) => setQuartier(e.target.value)}
+                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          >
+                            {availableQuartiers.map((q) => (
+                              <option key={q} value={q}>{q}</option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
                     </div>
                   </>

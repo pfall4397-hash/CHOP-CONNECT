@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -164,7 +164,7 @@ export function OrderQrVerifyModal({ orderId, onClose }: OrderQrVerifyModalProps
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+            className="glass-icon-btn h-10 w-10"
           >
             <X className="w-5 h-5" />
           </button>

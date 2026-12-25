@@ -24,6 +24,8 @@ import {
   ZoomOut,
   Lock,
   Unlock,
+  MapPin,
+  CheckCircle2,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -39,6 +41,15 @@ import {
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
+import {
+  REGION_NAMES,
+  getDepartments,
+  getCommunes,
+  getQuartiers,
+  getCoordsForLocation,
+  inferRegionFromCity,
+} from '../data/senegalLocations';
+import { hashPhoneSha256 } from '../utils/contactMatch';
 import { getMediaErrorMessage, getSupportedVideoMimeType, requestMediaStream } from '../utils/mediaPermissions';
 import { computeVideoUnlockStatus } from '../utils/videoUnlock';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
@@ -91,6 +102,10 @@ export function PublishView() {
   const [shopName, setShopName] = useState('');
   const [shopCategory, setShopCategory] = useState<ProductCategory>('Mode & Wax');
   const [shopCity, setShopCity] = useState(userProfile?.city || 'Dakar');
+  const [shopRegion, setShopRegion] = useState(userProfile?.region || inferRegionFromCity(userProfile?.city || 'Dakar') || 'Dakar');
+  const [shopDepartment, setShopDepartment] = useState(userProfile?.department || '');
+  const [shopCommune, setShopCommune] = useState(userProfile?.commune || '');
+  const [shopQuartier, setShopQuartier] = useState(userProfile?.quartier || '');
   const [shopPhone, setShopPhone] = useState(userProfile?.phone || '+221 ');
   const [shopEmail, setShopEmail] = useState(userProfile?.email || firebaseUser?.email || '');
   const [shopDesc, setShopDesc] = useState('');
@@ -120,6 +135,10 @@ export function PublishView() {
     if (userProfile?.city && !cityPrefilledRef.current) {
       cityPrefilledRef.current = true;
       setShopCity(userProfile.city);
+      setShopRegion(userProfile.region || inferRegionFromCity(userProfile.city) || 'Dakar');
+      setShopDepartment(userProfile.department || '');
+      setShopCommune(userProfile.commune || '');
+      setShopQuartier(userProfile.quartier || '');
     }
   }, [accountPhotoUrl, userProfile, firebaseUser]);
 
@@ -135,6 +154,12 @@ export function PublishView() {
   const [videoUrl, setVideoUrl] = useState('');
   const [audioUrl, setAudioUrl] = useState('');
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [uploadStepLabel, setUploadStepLabel] = useState('');
+  const [uploadOverlayOpen, setUploadOverlayOpen] = useState(false);
+  const [uploadOverlayStatus, setUploadOverlayStatus] = useState<'active' | 'done' | 'error'>('active');
+  const [uploadOverlayError, setUploadOverlayError] = useState('');
+  const lastFailedUploadRef = useRef<{ files: File[]; expected: 'image' | 'video' | 'audio' | 'logo' } | null>(null);
   const [mediaLinkDraft, setMediaLinkDraft] = useState('');
   const [submittingProduct, setSubmittingProduct] = useState(false);
   const [catalogExpanded, setCatalogExpanded] = useState(false);
@@ -270,19 +295,35 @@ export function PublishView() {
     ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
 
     setUploadingMedia(true);
+    setUploadOverlayOpen(true);
+    setUploadOverlayStatus('active');
+    setUploadOverlayError('');
+    setUploadPercent(5);
+    setUploadStepLabel('Téléversement de la photo...');
     try {
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9),
       );
       if (!blob) throw new Error('Capture échouée');
       const file = new File([blob], `camera_${Date.now()}.jpg`, { type: 'image/jpeg' });
-      const uploaded = await uploadMediaFile(file);
+      lastFailedUploadRef.current = { files: [file], expected: 'image' };
+      const uploaded = await uploadMediaFile(file, (pct) => {
+        setUploadPercent(Math.max(5, Math.min(99, pct)));
+      });
       if (!videoUrl) setMediaType('image');
       appendProductImages([uploaded.url]);
+      lastFailedUploadRef.current = null;
+      setUploadPercent(100);
+      setUploadStepLabel('Photo ajoutée avec succès !');
+      setUploadOverlayStatus('done');
       stopCamera();
       notifyToast(`Photo ajoutée (${Math.min(3, imageUrls.length + 1)}/3)`, 'success');
+      window.setTimeout(() => setUploadOverlayOpen(false), 900);
     } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Erreur capture photo'), 'error');
+      const msg = getFriendlyErrorMessage(err, 'Erreur capture photo');
+      setUploadOverlayStatus('error');
+      setUploadOverlayError(msg);
+      notifyToast(msg, 'error');
     } finally {
       setUploadingMedia(false);
     }
@@ -331,16 +372,32 @@ export function PublishView() {
       const blob = new Blob(chunksRef.current, { type: mime });
       const file = new File([blob], `video_${Date.now()}.${ext}`, { type: mime });
       setUploadingMedia(true);
+      setUploadOverlayOpen(true);
+      setUploadOverlayStatus('active');
+      setUploadOverlayError('');
+      setUploadPercent(5);
+      setUploadStepLabel('Téléversement de la vidéo...');
+      lastFailedUploadRef.current = { files: [file], expected: 'video' };
       try {
-        const uploaded = await uploadMediaFile(file);
+        const uploaded = await uploadMediaFile(file, (pct) => {
+          setUploadPercent(Math.max(5, Math.min(99, pct)));
+        });
         setMediaType('video');
         setVideoUrl(uploaded.url);
         if (imageUrls.length === 0) {
           setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
         }
+        lastFailedUploadRef.current = null;
+        setUploadPercent(100);
+        setUploadStepLabel('Vidéo importée et prête à publier !');
+        setUploadOverlayStatus('done');
         notifyToast('Vidéo enregistrée et prête à publier', 'success');
+        window.setTimeout(() => setUploadOverlayOpen(false), 900);
       } catch (err) {
-        notifyToast(getFriendlyErrorMessage(err, 'Erreur vidéo'), 'error');
+        const msg = getFriendlyErrorMessage(err, 'Erreur vidéo');
+        setUploadOverlayStatus('error');
+        setUploadOverlayError(msg);
+        notifyToast(msg, 'error');
       } finally {
         setUploadingMedia(false);
         stopCamera();
@@ -361,50 +418,67 @@ export function PublishView() {
     }
   };
 
-  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>, expected: 'image' | 'video' | 'audio' | 'logo') => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
-
-    if (expected === 'video' && !videoUnlock.unlocked) {
-      notifyToast(
-        `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
-        'info',
-      );
-      e.target.value = '';
-      return;
-    }
-
-    if (expected === 'image' && imageUrls.length >= 3) {
-      notifyToast('Maximum 3 photos par publication.', 'info');
-      e.target.value = '';
-      return;
-    }
-
+  const runMediaUpload = async (files: File[], expected: 'image' | 'video' | 'audio' | 'logo') => {
     setUploadingMedia(true);
+    setUploadOverlayOpen(true);
+    setUploadOverlayStatus('active');
+    setUploadOverlayError('');
+    setUploadPercent(2);
+    setUploadStepLabel(
+      expected === 'video'
+        ? 'Téléversement de la vidéo...'
+        : expected === 'audio'
+          ? 'Téléversement de l’audio...'
+          : expected === 'logo'
+            ? 'Téléversement du logo...'
+            : `Téléversement de ${files.length > 1 ? `${files.length} photos` : 'la photo'}...`,
+    );
+    lastFailedUploadRef.current = { files, expected };
     try {
       if (expected === 'logo') {
-        const uploaded = await uploadMediaFile(files[0]);
+        const uploaded = await uploadMediaFile(files[0], (pct) => {
+          setUploadPercent(Math.max(2, Math.min(99, pct)));
+        });
         setLogoFailed(false);
         setShopLogoUrl(uploaded.url);
+        setUploadPercent(100);
+        setUploadStepLabel('Logo importé avec succès !');
+        setUploadOverlayStatus('done');
         notifyToast('Logo importé avec succès', 'success');
       } else if (expected === 'video') {
-        const uploaded = await uploadMediaFile(files[0]);
+        const uploaded = await uploadMediaFile(files[0], (pct) => {
+          setUploadPercent(Math.max(2, Math.min(99, pct)));
+        });
         setMediaType('video');
         setVideoUrl(uploaded.url);
         if (imageUrls.length === 0) {
           setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
         }
+        setUploadPercent(100);
+        setUploadStepLabel('Vidéo importée et prête à publier !');
+        setUploadOverlayStatus('done');
         notifyToast('Vidéo importée avec succès', 'success');
       } else if (expected === 'audio') {
-        const uploaded = await uploadMediaFile(files[0]);
+        const uploaded = await uploadMediaFile(files[0], (pct) => {
+          setUploadPercent(Math.max(2, Math.min(99, pct)));
+        });
         setAudioUrl(uploaded.url);
+        setUploadPercent(100);
+        setUploadStepLabel('Fichier audio prêt !');
+        setUploadOverlayStatus('done');
         notifyToast('Fichier audio ajouté à la publication', 'success');
       } else {
         const remaining = 3 - imageUrls.length;
         const filesToUpload = files.slice(0, remaining);
         const uploadedUrls: string[] = [];
-        for (const f of filesToUpload) {
-          const uploaded = await uploadMediaFile(f);
+        const total = Math.max(1, filesToUpload.length);
+        for (let idx = 0; idx < filesToUpload.length; idx++) {
+          const f = filesToUpload[idx];
+          setUploadStepLabel(`Téléversement photo ${idx + 1}/${total}...`);
+          const uploaded = await uploadMediaFile(f, (pct) => {
+            const overall = ((idx + pct / 100) / total) * 100;
+            setUploadPercent(Math.max(2, Math.min(99, Math.round(overall))));
+          });
           if (uploaded.mediaType === 'image') {
             uploadedUrls.push(uploaded.url);
           }
@@ -412,18 +486,46 @@ export function PublishView() {
         if (uploadedUrls.length > 0) {
           if (!videoUrl) setMediaType('image');
           appendProductImages(uploadedUrls);
+          setUploadPercent(100);
+          setUploadStepLabel(`${uploadedUrls.length} photo(s) importée(s) !`);
+          setUploadOverlayStatus('done');
           notifyToast(`${uploadedUrls.length} photo(s) ajoutée(s) (${Math.min(3, imageUrls.length + uploadedUrls.length)}/3)`, 'success');
         }
         if (files.length > remaining) {
           notifyToast('Limite atteinte : maximum 3 photos par publication.', 'info');
         }
       }
+      lastFailedUploadRef.current = null;
+      window.setTimeout(() => setUploadOverlayOpen(false), 900);
     } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Erreur import média'), 'error');
+      const msg = getFriendlyErrorMessage(err, 'Erreur import média');
+      setUploadOverlayStatus('error');
+      setUploadOverlayError(msg);
+      notifyToast(msg, 'error');
     } finally {
       setUploadingMedia(false);
-      e.target.value = '';
     }
+  };
+
+  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>, expected: 'image' | 'video' | 'audio' | 'logo') => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    if (expected === 'video' && !videoUnlock.unlocked) {
+      notifyToast(
+        `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+        'info',
+      );
+      return;
+    }
+
+    if (expected === 'image' && imageUrls.length >= 3) {
+      notifyToast('Maximum 3 photos par publication.', 'info');
+      return;
+    }
+
+    await runMediaUpload(files, expected);
   };
 
   const handleAddDirectMediaLink = () => {
@@ -515,7 +617,9 @@ export function PublishView() {
       notifyToast('Le nom de la boutique doit comporter au moins 2 caractères.', 'error');
       return;
     }
-    const cleanCity = clampStr(shopCity, 80) || 'Dakar';
+    const cleanCity = clampStr(shopCommune || shopDepartment || shopCity || shopRegion, 80) || 'Dakar';
+    const coords = getCoordsForLocation({ region: shopRegion, commune: shopCommune, city: cleanCity });
+    const phoneHash = await hashPhoneSha256(shopPhone).catch(() => '');
     setCreatingShop(true);
     const shopId = sanitizeId(`shop_${firebaseUser.uid.slice(0, 12)}_${Date.now().toString(36)}`);
     try {
@@ -527,10 +631,17 @@ export function PublishView() {
         logoUrl: clampStr(resolveMediaUrl(shopLogoUrl, DEFAULT_SHOP_PLACEHOLDER), 300),
         category: shopCategory,
         phone: clampStr(shopPhone, 30),
+        ...(phoneHash ? { phoneHash } : {}),
         email: clampStr(shopEmail || firebaseUser.email || '', 120),
         city: cleanCity,
+        region: clampStr(shopRegion, 80),
+        department: clampStr(shopDepartment, 80),
+        commune: clampStr(shopCommune, 80),
+        quartier: clampStr(shopQuartier, 100),
+        ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
         isVerified: false,
         isActive: true,
+        isOpen: true,
         followersCount: 0,
         rating: 5,
         totalSalesCount: 0,
@@ -623,8 +734,22 @@ export function PublishView() {
       }
     }
 
+    const shopLocCity = clampStr(myShop.commune || myShop.city || userProfile?.city || 'Dakar', 80);
+    const shopLocRegion = clampStr(myShop.region || inferRegionFromCity(shopLocCity) || userProfile?.region || 'Dakar', 80);
+    const shopLocCoords =
+      typeof myShop.lat === 'number' && typeof myShop.lng === 'number'
+        ? { lat: myShop.lat, lng: myShop.lng }
+        : getCoordsForLocation({ region: shopLocRegion, commune: myShop.commune, city: shopLocCity });
+
     setSubmittingProduct(true);
+    setUploadOverlayOpen(true);
+    setUploadOverlayStatus('active');
+    setUploadOverlayError('');
+    setUploadPercent(35);
+    setUploadStepLabel(editingId ? 'Mise à jour de la publication...' : 'Préparation et vérification des médias...');
     try {
+      setUploadPercent(70);
+      setUploadStepLabel('Enregistrement dans la base CHOP-CONNECT...');
       if (editingId) {
         await updateDoc(doc(db, 'products', editingId), {
           title: cleanTitle,
@@ -637,10 +762,19 @@ export function PublishView() {
           imageUrls: cleanImages,
           videoUrl: cleanVideoUrl,
           audioUrl: cleanAudioUrl,
+          city: shopLocCity,
+          region: shopLocRegion,
+          department: clampStr(myShop.department || '', 80),
+          commune: clampStr(myShop.commune || '', 80),
+          quartier: clampStr(myShop.quartier || '', 100),
+          ...(shopLocCoords ? { lat: shopLocCoords.lat, lng: shopLocCoords.lng } : {}),
           status: numStock > 0 ? 'active' : 'out_of_stock',
           shopName: safeShopName,
           updatedAt: serverTimestamp(),
         });
+        setUploadPercent(100);
+        setUploadStepLabel('Produit mis à jour avec succès !');
+        setUploadOverlayStatus('done');
         notifyToast('Produit mis à jour', 'success');
       } else {
         const prodId = sanitizeId(`prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
@@ -661,6 +795,12 @@ export function PublishView() {
           imageUrls: cleanImages,
           videoUrl: cleanVideoUrl,
           audioUrl: cleanAudioUrl,
+          city: shopLocCity,
+          region: shopLocRegion,
+          department: clampStr(myShop.department || '', 80),
+          commune: clampStr(myShop.commune || '', 80),
+          quartier: clampStr(myShop.quartier || '', 100),
+          ...(shopLocCoords ? { lat: shopLocCoords.lat, lng: shopLocCoords.lng } : {}),
           likesCount: 0,
           commentsCount: 0,
           sharesCount: 0,
@@ -668,11 +808,18 @@ export function PublishView() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        notifyToast('Produit publié dans le fil SHOP CONNECT !', 'success');
+        setUploadPercent(100);
+        setUploadStepLabel('Publication terminée et visible sur CHOP-CONNECT !');
+        setUploadOverlayStatus('done');
+        notifyToast('Produit publié dans le fil CHOP-CONNECT !', 'success');
       }
       resetForm();
+      window.setTimeout(() => setUploadOverlayOpen(false), 1200);
     } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Impossible d’enregistrer le produit.'), 'error');
+      const msg = getFriendlyErrorMessage(err, 'Impossible d’enregistrer le produit.');
+      setUploadOverlayStatus('error');
+      setUploadOverlayError(msg);
+      notifyToast(msg, 'error');
       logFirestoreError(err, OperationType.WRITE, 'products');
     } finally {
       setSubmittingProduct(false);
@@ -743,10 +890,14 @@ export function PublishView() {
       <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
         <Store className="w-10 h-10 text-slate-400 mx-auto" />
         <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-          Espace réservé aux commerçants
+          {userProfile?.accountStatus === 'deactivated'
+            ? 'Compte temporairement désactivé'
+            : 'Vérifiez votre e-mail pour publier'}
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Votre compte {userProfile?.role === 'courier' ? 'Livreur' : 'Client'} ne permet pas de créer une boutique ni de publier des produits. Vous pouvez découvrir le catalogue, discuter avec les vendeurs et suivre vos commandes.
+          {userProfile?.accountStatus === 'deactivated'
+            ? 'Réactivez votre compte depuis votre profil pour créer votre boutique ou publier des produits.'
+            : 'Un seul compte CHOP-CONNECT permet d’acheter et de vendre. Confirmez votre adresse e-mail pour débloquer la publication.'}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
           <button
@@ -907,10 +1058,84 @@ export function PublishView() {
             </div>
           </div>
 
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
+            <p className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              Localisation de la boutique (Région → Département → Commune → Quartier)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select
+                value={shopRegion}
+                onChange={(e) => {
+                  const r = e.target.value;
+                  setShopRegion(r);
+                  setShopDepartment('');
+                  setShopCommune('');
+                  setShopQuartier('');
+                  setShopCity(r);
+                }}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                {REGION_NAMES.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
+              <select
+                value={shopDepartment}
+                onChange={(e) => {
+                  setShopDepartment(e.target.value);
+                  setShopCommune('');
+                  setShopQuartier('');
+                }}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                <option value="">Département...</option>
+                {getDepartments(shopRegion).map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+              <select
+                value={shopCommune}
+                onChange={(e) => {
+                  const c = e.target.value;
+                  setShopCommune(c);
+                  setShopQuartier('');
+                  if (c) setShopCity(c);
+                }}
+                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                <option value="">Commune...</option>
+                {getCommunes(shopRegion, shopDepartment).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              {getQuartiers(shopRegion, shopDepartment, shopCommune).length > 0 ? (
+                <select
+                  value={shopQuartier}
+                  onChange={(e) => setShopQuartier(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="">Quartier...</option>
+                  {getQuartiers(shopRegion, shopDepartment, shopCommune).map((q) => (
+                    <option key={q} value={q}>{q}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={shopQuartier}
+                  onChange={(e) => setShopQuartier(e.target.value)}
+                  placeholder="Quartier (ex : Médina, Plateau...)"
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                />
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                Ville / Quartier
+                Ville affichée
               </label>
               <input
                 type="text"
@@ -1596,6 +1821,86 @@ export function PublishView() {
           </div>
         </div>
       </aside>
+
+      {/* Modern Upload & Publish Progress Modal (0-100%) */}
+      {uploadOverlayOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Progression de la publication"
+            className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
+              <div className="flex items-center gap-3">
+                {uploadOverlayStatus === 'done' ? (
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                ) : uploadOverlayStatus === 'error' ? (
+                  <div className="w-11 h-11 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                ) : (
+                  <div className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center shrink-0">
+                    <Loader2 className="w-6 h-6 animate-spin" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {uploadOverlayStatus === 'done'
+                      ? 'Terminé !'
+                      : uploadOverlayStatus === 'error'
+                        ? 'Échec du téléchargement'
+                        : 'Publication en cours...'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {uploadOverlayStatus === 'error' ? uploadOverlayError : uploadStepLabel}
+                  </p>
+                </div>
+                <span className="text-lg font-mono-num font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                  {Math.round(uploadPercent)}%
+                </span>
+              </div>
+
+              <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-200 ${
+                    uploadOverlayStatus === 'error' ? 'bg-rose-500' : 'bg-emerald-600'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, uploadPercent))}%` }}
+                />
+              </div>
+
+              {uploadOverlayStatus === 'error' && (
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setUploadOverlayOpen(false)}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Fermer
+                  </button>
+                  {lastFailedUploadRef.current && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const failed = lastFailedUploadRef.current;
+                        if (failed) void runMediaUpload(failed.files, failed.expected);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Réessayer
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

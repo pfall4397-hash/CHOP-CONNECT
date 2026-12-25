@@ -40,6 +40,12 @@ service cloud.firestore {
     function isMerchantRole() {
       return isSignedIn() && userRole() == 'merchant';
     }
+    function isActiveAccount() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'active') == 'active'
+      );
+    }
     function hasMerchantEntitlement(uid) {
       return exists(/databases/$(database)/documents/merchantSubscriptions/$(uid)) && (
         (
@@ -58,7 +64,9 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'uid', 'displayName', 'email', 'phone', 'role', 'photoUrl',
-          'city', 'address', 'themePreference', 'blockedUserIds',
+          'city', 'region', 'department', 'commune', 'quartier',
+          'address', 'phoneHash', 'accountStatus', 'deactivatedAt',
+          'themePreference', 'blockedUserIds',
           'likedProductIds', 'followedShopIds', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -68,7 +76,14 @@ service cloud.firestore {
         && data.role in ['client', 'merchant', 'courier', 'admin']
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 300))
         && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('region' in data) || (data.region is string && data.region.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('commune' in data) || (data.commune is string && data.commune.size() <= 80))
+        && (!('quartier' in data) || (data.quartier is string && data.quartier.size() <= 80))
         && (!('address' in data) || (data.address is string && data.address.size() <= 200))
+        && (!('phoneHash' in data) || (data.phoneHash is string && data.phoneHash.size() <= 128))
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'deactivated', 'deleted'])
+        && (!('deactivatedAt' in data) || data.deactivatedAt == null || data.deactivatedAt is timestamp)
         && (!('themePreference' in data) || data.themePreference in ['light', 'dark'])
         && (!('blockedUserIds' in data) || (data.blockedUserIds is list && data.blockedUserIds.size() <= 50 && (data.blockedUserIds.size() == 0 || data.blockedUserIds[0] is string)))
         && (!('likedProductIds' in data) || (data.likedProductIds is list && data.likedProductIds.size() <= 200 && (data.likedProductIds.size() == 0 || data.likedProductIds[0] is string)))
@@ -84,7 +99,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'description', 'logoUrl', 'bannerUrl',
-          'category', 'phone', 'email', 'city', 'waveBusinessUrl', 'isVerified', 'isActive',
+          'category', 'phone', 'email', 'city',
+          'region', 'department', 'commune', 'quartier', 'lat', 'lng', 'phoneHash',
+          'waveBusinessUrl', 'isVerified', 'isActive', 'isOpen',
           'followersCount', 'rating', 'totalSalesCount', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -97,9 +114,17 @@ service cloud.firestore {
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
         && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('region' in data) || (data.region is string && data.region.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('commune' in data) || (data.commune is string && data.commune.size() <= 80))
+        && (!('quartier' in data) || (data.quartier is string && data.quartier.size() <= 80))
+        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('phoneHash' in data) || (data.phoneHash is string && data.phoneHash.size() <= 128))
         && (!('waveBusinessUrl' in data) || (data.waveBusinessUrl is string && data.waveBusinessUrl.size() <= 300))
         && data.isVerified is bool
         && data.isActive is bool
+        && (!('isOpen' in data) || data.isOpen is bool)
         && data.followersCount is number && data.followersCount >= 0
         && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
         && (!('totalSalesCount' in data) || (data.totalSalesCount is number && data.totalSalesCount >= 0))
@@ -124,6 +149,7 @@ service cloud.firestore {
           'id', 'shopId', 'ownerId', 'shopName', 'shopVerified', 'title', 'description',
           'price', 'stock', 'soldCount', 'category', 'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl',
           'likesCount', 'commentsCount', 'sharesCount', 'lastCommentId', 'lastOrderId',
+          'city', 'region', 'department', 'commune', 'quartier', 'lat', 'lng',
           'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -147,6 +173,13 @@ service cloud.firestore {
         && (!('sharesCount' in data) || (data.sharesCount is number && data.sharesCount >= 0))
         && (!('lastCommentId' in data) || isValidId(data.lastCommentId))
         && (!('lastOrderId' in data) || isValidId(data.lastOrderId))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('region' in data) || (data.region is string && data.region.size() <= 80))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 80))
+        && (!('commune' in data) || (data.commune is string && data.commune.size() <= 80))
+        && (!('quartier' in data) || (data.quartier is string && data.quartier.size() <= 80))
+        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && data.status in ['active', 'out_of_stock', 'archived']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -299,11 +332,20 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['id', 'recipientId', 'title', 'body', 'type', 'read', 'createdAt'])
-        && data.keys().hasOnly(['id', 'recipientId', 'senderId', 'orderId', 'title', 'body', 'type', 'linkTab', 'read', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'recipientId', 'senderId', 'senderName', 'senderPhotoUrl',
+          'orderId', 'targetProductId', 'targetShopId', 'targetConversationId',
+          'title', 'body', 'type', 'linkTab', 'read', 'createdAt'
+        ])
         && isValidId(data.id)
         && isValidId(data.recipientId)
         && (!('senderId' in data) || isValidId(data.senderId))
+        && (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 80))
+        && (!('senderPhotoUrl' in data) || (data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 300))
         && (!('orderId' in data) || isValidId(data.orderId))
+        && (!('targetProductId' in data) || isValidId(data.targetProductId))
+        && (!('targetShopId' in data) || isValidId(data.targetShopId))
+        && (!('targetConversationId' in data) || isValidId(data.targetConversationId))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 300
         && data.type in ['order', 'message', 'payment', 'system', 'call']
@@ -463,10 +505,24 @@ service cloud.firestore {
           (
             isOwner(userId)
             && incoming().role == existing().role
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'phone', 'photoUrl', 'city', 'address',
-              'themePreference', 'blockedUserIds', 'likedProductIds', 'followedShopIds', 'updatedAt'
-            ])
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'phone', 'photoUrl',
+                  'city', 'region', 'department', 'commune', 'quartier',
+                  'address', 'phoneHash', 'accountStatus', 'deactivatedAt',
+                  'themePreference', 'blockedUserIds', 'likedProductIds', 'followedShopIds', 'updatedAt'
+                ])
+              ) ||
+              (
+                incoming().get('accountStatus', '') == 'deleted'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'email', 'phone', 'photoUrl',
+                  'city', 'region', 'department', 'commune', 'quartier',
+                  'address', 'phoneHash', 'accountStatus', 'deactivatedAt', 'updatedAt'
+                ])
+              )
+            )
           )
         );
       allow delete: if isValidId(userId) && isAdmin();
@@ -488,7 +544,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isMerchantRole() && hasMerchantEntitlement(request.auth.uid))
+          isActiveAccount()
         );
       allow update: if isSignedIn()
         && isValidId(shopId)
@@ -501,13 +557,12 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid
-            && isMerchantRole()
-            && hasMerchantEntitlement(request.auth.uid)
             && incoming().isVerified == existing().isVerified
             && incoming().followersCount == existing().followersCount
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'description', 'logoUrl', 'bannerUrl', 'category',
-              'phone', 'email', 'city', 'waveBusinessUrl', 'isActive', 'updatedAt'
+              'phone', 'email', 'city', 'region', 'department', 'commune', 'quartier',
+              'lat', 'lng', 'phoneHash', 'waveBusinessUrl', 'isActive', 'isOpen', 'updatedAt'
             ])
           ) ||
           (
@@ -527,7 +582,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(shopId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid && isMerchantRole()));
+      allow delete: if isValidId(shopId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
 
       // Users can ONLY read, create, update, or delete their OWN follower document
       match /followers/{followerId} {
@@ -573,7 +628,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid
         && (
           isAdmin() ||
-          (isMerchantRole() && hasMerchantEntitlement(request.auth.uid))
+          isActiveAccount()
         );
       allow update: if isSignedIn()
         && isValidId(productId)
@@ -587,11 +642,11 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid
-            && isMerchantRole()
-            && hasMerchantEntitlement(request.auth.uid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'price', 'stock', 'category',
-              'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl', 'status', 'shopName', 'updatedAt'
+              'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl',
+              'city', 'region', 'department', 'commune', 'quartier', 'lat', 'lng',
+              'status', 'shopName', 'updatedAt'
             ])
           ) ||
           (
@@ -633,7 +688,8 @@ service cloud.firestore {
             )
           ) ||
           (
-            isClientRole()
+            isActiveAccount()
+            && existing().ownerId != request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'soldCount', 'status', 'lastOrderId', 'updatedAt'])
             && existing().status == 'active'
             && isValidId(incoming().lastOrderId)
@@ -651,7 +707,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(productId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid && isMerchantRole()));
+      allow delete: if isValidId(productId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
 
       // Users can ONLY read, create, update, or delete their OWN like document
       match /likes/{userId} {
@@ -712,7 +768,8 @@ service cloud.firestore {
         && isValidOrder(incoming())
         && incoming().id == orderId
         && incoming().buyerId == request.auth.uid
-        && isClientRole()
+        && isActiveAccount()
+        && incoming().shopOwnerId != request.auth.uid
         && incoming().orderStatus == 'pending'
         && (!('courierId' in incoming()) || incoming().courierId == '')
         && (
@@ -726,7 +783,7 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/shops/$(incoming().shopId))
             && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == incoming().shopOwnerId
             && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.isActive == true
-            && hasMerchantEntitlement(incoming().shopOwnerId)
+            && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.get('isOpen', true) == true
           ) ||
           incoming().shopId in ['shop_teranga_wax', 'shop_almadies_tech', 'shop_niayes_botanica', 'shop_goree_artisanat']
         );
@@ -813,7 +870,8 @@ service cloud.firestore {
         && isValidPayment(incoming())
         && incoming().id == paymentId
         && incoming().buyerId == request.auth.uid
-        && isClientRole()
+        && isActiveAccount()
+        && incoming().shopOwnerId != request.auth.uid
         && (
           incoming().status == 'pending' ||
           (incoming().method == 'wave' && incoming().status == 'succeeded')

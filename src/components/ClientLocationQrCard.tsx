@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { MapPin, Navigation, ExternalLink, Copy, Check, QrCode, ShieldCheck } from 'lucide-react';
 import { buildSecureOrderQrUrl } from '../utils/orderQr';

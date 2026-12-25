@@ -26,11 +26,19 @@ import {
   MessageSquare,
   ExternalLink,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  RefreshCw,
+  UserX,
+  Users,
+  ShieldAlert,
+  Play,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
-import type { Order, PaymentMethod, RoleChangeRequest } from '../types/shopconnect';
+import type { NotificationItem, Order, PaymentMethod, RoleChangeRequest } from '../types/shopconnect';
 import {
   clampStr,
   DEFAULT_SHOP_PLACEHOLDER,
@@ -43,6 +51,21 @@ import {
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
+import {
+  REGION_NAMES,
+  getDepartments,
+  getCommunes,
+  getQuartiers,
+  inferRegionFromCity,
+} from '../data/senegalLocations';
+import {
+  addManualPhonesToHashes,
+  clearContactMatchData,
+  hasContactMatchConsent,
+  pickAndHashContacts,
+  saveContactMatchConsent,
+  supportsContactPickerApi,
+} from '../utils/contactMatch';
 import { MerchantDashboard } from './MerchantDashboard';
 import { SubscriptionView } from './SubscriptionView';
 import { AdminDashboard } from './AdminDashboard';
@@ -85,6 +108,7 @@ export function ProfileView() {
     updateUserProfile,
     uploadMediaFile,
     setActiveTab,
+    setSelectedShopView,
     notifyToast,
     merchantSubscription,
     profileSubTabRequest,
@@ -93,6 +117,11 @@ export function ProfileView() {
     notificationPrefs,
     requestNotificationPermission,
     updateNotificationPrefs,
+    matchedContactHashes,
+    refreshMatchedContactHashes,
+    deactivateAccount,
+    reactivateAccount,
+    permanentlyDeleteAccount,
   } = useApp();
 
   const [subTab, setSubTab] = useState<'account' | 'orders' | 'courier' | 'merchant' | 'subscription' | 'upgrade' | 'admin' | 'notifications' | 'settings'>('orders');
@@ -103,10 +132,23 @@ export function ProfileView() {
   const [displayName, setDisplayName] = useState(userProfile?.displayName || firebaseUser?.displayName || '');
   const [phone, setPhone] = useState(userProfile?.phone || '');
   const [city, setCity] = useState(userProfile?.city || 'Dakar');
+  const [region, setRegion] = useState(userProfile?.region || inferRegionFromCity(userProfile?.city || 'Dakar') || 'Dakar');
+  const [department, setDepartment] = useState(userProfile?.department || '');
+  const [commune, setCommune] = useState(userProfile?.commune || '');
+  const [quartier, setQuartier] = useState(userProfile?.quartier || '');
   const [address, setAddress] = useState(userProfile?.address || '');
   const [disputeOrder, setDisputeOrder] = useState<Order | null>(null);
   const [disputeReason, setDisputeReason] = useState('');
   const [securityBusy, setSecurityBusy] = useState(false);
+  const [contactConsent, setContactConsent] = useState<boolean>(() => hasContactMatchConsent());
+  const [contactBusy, setContactBusy] = useState(false);
+  const [showManualPhones, setShowManualPhones] = useState(false);
+  const [manualPhonesInput, setManualPhonesInput] = useState('');
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [accountActionBusy, setAccountActionBusy] = useState<'deactivate' | 'reactivate' | 'delete' | null>(null);
+  const swipeStartRef = React.useRef<{ x: number; y: number } | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [clientGeo, setClientGeo] = useState<GeoCoords | null>(null);
@@ -170,7 +212,12 @@ export function ProfileView() {
     if (userProfile) {
       setDisplayName(userProfile.displayName || firebaseUser?.displayName || '');
       setPhone(userProfile.phone || '');
-      setCity(userProfile.city || 'Dakar');
+      const nextCity = userProfile.city || 'Dakar';
+      setCity(nextCity);
+      setRegion(userProfile.region || inferRegionFromCity(nextCity) || 'Dakar');
+      setDepartment(userProfile.department || '');
+      setCommune(userProfile.commune || '');
+      setQuartier(userProfile.quartier || '');
       setAddress(userProfile.address || '');
     }
   }, [userProfile, firebaseUser]);
@@ -200,26 +247,25 @@ export function ProfileView() {
   }, [firebaseUser?.uid, firebaseUser?.emailVerified, userProfile?.role]);
 
   useEffect(() => {
-    if (profileSubTabRequest === 'subscription') {
-      setSubTab('subscription');
-      clearProfileSubTabRequest();
+    if (!profileSubTabRequest) return;
+    if (profileSubTabRequest === 'dashboard') {
+      setSubTab('merchant');
+    } else {
+      setSubTab(profileSubTabRequest);
     }
+    clearProfileSubTabRequest();
   }, [profileSubTabRequest, clearProfileSubTabRequest]);
 
   useEffect(() => {
     if (!userProfile) return;
-    if (subTab === 'merchant' && !canPublish) {
-      setSubTab(userProfile.role === 'courier' ? 'courier' : canBuy ? 'orders' : 'account');
+    if (subTab === 'admin' && !isAdmin) {
+      setSubTab('merchant');
     } else if (subTab === 'subscription' && userProfile.role !== 'merchant') {
-      setSubTab(canBuy ? 'orders' : 'account');
-    } else if (subTab === 'orders' && !canBuy) {
-      setSubTab(canPublish ? 'merchant' : userProfile.role === 'courier' ? 'courier' : 'account');
+      setSubTab('orders');
     } else if (subTab === 'upgrade' && userProfile.role !== 'client') {
-      setSubTab(canPublish ? 'merchant' : 'account');
-    } else if (subTab === 'admin' && !isAdmin) {
-      setSubTab(canPublish ? 'merchant' : canBuy ? 'orders' : 'account');
+      setSubTab('merchant');
     }
-  }, [subTab, canPublish, canBuy, isAdmin, userProfile]);
+  }, [subTab, isAdmin, userProfile]);
 
   const rawAccountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
   useEffect(() => {
@@ -322,10 +368,15 @@ export function ProfileView() {
       notifyToast('Le nom complet est obligatoire.', 'error');
       return;
     }
+    const derivedCity = clampStr(commune || department || city || region, 80) || 'Dakar';
     await updateUserProfile({
       displayName: cleanName,
       phone,
-      city: clampStr(city, 80) || 'Dakar',
+      city: derivedCity,
+      region: clampStr(region, 80),
+      department: clampStr(department, 80),
+      commune: clampStr(commune, 80),
+      quartier: clampStr(quartier, 100),
       address,
       themePreference: theme,
     });
@@ -472,23 +523,75 @@ export function ProfileView() {
     }
   };
 
-  const markNotifRead = async (id: string, linkTab?: string) => {
-    if (firebaseUser.emailVerified) {
+  const markNotifRead = async (notif: NotificationItem) => {
+    if (firebaseUser.emailVerified && !notif.read) {
       try {
-        await updateDoc(doc(db, 'notifications', id), { read: true });
+        await updateDoc(doc(db, 'notifications', notif.id), { read: true });
       } catch {
         // ignore read sync error
       }
     }
-    if (linkTab === 'publier') {
+    if (notif.targetShopId) {
+      const targetShop = shops.find((s) => s.id === notif.targetShopId);
+      if (targetShop) {
+        setSelectedShopView(targetShop);
+        return;
+      }
+    }
+    const link = notif.linkTab as string | undefined;
+    if (notif.type === 'message' || notif.targetConversationId || link === 'messages') {
+      setActiveTab('messages');
+      return;
+    }
+    if (notif.orderId) {
+      setSubTab(notif.title?.toLowerCase().includes('reçue') ? 'merchant' : 'orders');
+      return;
+    }
+    if (notif.targetProductId) {
+      setActiveTab('accueil');
+      window.setTimeout(() => {
+        document.getElementById(`product-${notif.targetProductId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 250);
+      return;
+    }
+    if (notif.linkTab === 'publier') {
       setActiveTab(canPublish ? 'publier' : 'profil');
     } else if (
-      linkTab === 'accueil' ||
-      linkTab === 'recherche' ||
-      linkTab === 'messages' ||
-      linkTab === 'profil'
+      notif.linkTab === 'accueil' ||
+      notif.linkTab === 'recherche' ||
+      notif.linkTab === 'messages' ||
+      notif.linkTab === 'profil'
     ) {
-      setActiveTab(linkTab);
+      setActiveTab(notif.linkTab);
+    }
+  };
+
+  const formatNotifDateTime = (ts: unknown): string => {
+    try {
+      let ms = 0;
+      if (typeof ts === 'number') {
+        ms = ts;
+      } else if (typeof ts === 'string') {
+        ms = Date.parse(ts);
+      } else if (ts && typeof ts === 'object') {
+        const obj = ts as { toMillis?: () => number; toDate?: () => Date; seconds?: unknown };
+        if (typeof obj.toMillis === 'function') {
+          ms = obj.toMillis();
+        } else if (typeof obj.toDate === 'function') {
+          ms = obj.toDate().getTime();
+        } else if (typeof obj.seconds === 'number') {
+          ms = obj.seconds * 1000;
+        }
+      }
+      if (!ms || Number.isNaN(ms)) return '';
+      return new Intl.DateTimeFormat('fr-FR', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(ms));
+    } catch {
+      return '';
     }
   };
 
@@ -538,8 +641,96 @@ export function ProfileView() {
     }
   };
 
+  const SWIPE_SEQUENCE = [
+    { key: 'accueil', label: 'Accueil' },
+    { key: 'orders', label: 'Commandes' },
+    { key: 'merchant', label: 'Tableau de bord' },
+    { key: 'notifications', label: 'Notifications' },
+    { key: 'messages', label: 'Messages' },
+    { key: 'account', label: 'Profil' },
+  ] as const;
+
+  const currentSwipeIndex = SWIPE_SEQUENCE.findIndex((item) => item.key === subTab);
+  const activateSwipeTarget = (targetKey: (typeof SWIPE_SEQUENCE)[number]['key']) => {
+    if (targetKey === 'accueil') {
+      setActiveTab('accueil');
+    } else if (targetKey === 'messages') {
+      setActiveTab('messages');
+    } else {
+      setSubTab(targetKey);
+    }
+  };
+
+  const handleTouchStartSwipe = (e: React.TouchEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [data-no-swipe="true"]')) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    if (!touch) return;
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEndSwipe = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    const idx = currentSwipeIndex >= 0 ? currentSwipeIndex : 1;
+    if (dx < 0 && idx < SWIPE_SEQUENCE.length - 1) {
+      activateSwipeTarget(SWIPE_SEQUENCE[idx + 1].key);
+    } else if (dx > 0 && idx > 0) {
+      activateSwipeTarget(SWIPE_SEQUENCE[idx - 1].key);
+    }
+  };
+
+  const isDeactivated = userProfile?.accountStatus === 'deactivated';
+  const availableDepartments = getDepartments(region);
+  const availableCommunes = getCommunes(region, department);
+  const availableQuartiers = getQuartiers(region, department, commune);
+
   return (
-    <div className="space-y-6">
+    <div
+      onTouchStart={handleTouchStartSwipe}
+      onTouchEnd={handleTouchEndSwipe}
+      className="space-y-6 touch-pan-y"
+    >
+      {/* Deactivated Account Banner */}
+      {isDeactivated && (
+        <section className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-bold text-amber-900 dark:text-amber-200 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              Votre compte est temporairement désactivé
+            </p>
+            <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+              Votre boutique et vos publications sont masquées jusqu’à votre réactivation.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={accountActionBusy !== null}
+            onClick={async () => {
+              setAccountActionBusy('reactivate');
+              try {
+                await reactivateAccount();
+              } finally {
+                setAccountActionBusy(null);
+              }
+            }}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${accountActionBusy === 'reactivate' ? 'animate-spin' : ''}`} />
+            Réactiver mon compte
+          </button>
+        </section>
+      )}
+
       {/* User Summary Bar */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -566,21 +757,38 @@ export function ProfileView() {
               <span className="font-semibold text-emerald-600 uppercase">
                 {isAdmin
                   ? 'Administrateur'
-                  : userProfile?.role === 'merchant'
-                    ? 'Commerçant'
-                    : userProfile?.role === 'courier'
-                      ? 'Livreur'
-                      : 'Client'}
+                  : userProfile?.role === 'courier'
+                    ? 'Livreur · Achat & Vente'
+                    : 'Compte unifié · Achat & Vente'}
               </span>
             </div>
+            {(userProfile?.quartier || userProfile?.commune || userProfile?.city) && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
+                <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                {[userProfile.quartier, userProfile.commune, userProfile.region || userProfile.city]
+                  .filter(Boolean)
+                  .join(', ')}
+              </p>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {myShop && (
+            <button
+              type="button"
+              onClick={() => setSelectedShopView(myShop)}
+              className="px-3.5 py-2 rounded-xl border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+            >
+              <Store className="w-4 h-4" />
+              Ma boutique publique
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleTheme}
-            className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+            aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
+            className="glass-icon-btn h-10 px-4 text-xs font-semibold gap-2 whitespace-nowrap"
           >
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             {theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
@@ -588,7 +796,7 @@ export function ProfileView() {
           <button
             type="button"
             onClick={logout}
-            className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="glass-icon-btn h-10 px-4 text-xs font-semibold gap-2 whitespace-nowrap text-rose-600 dark:text-rose-400"
           >
             <LogOut className="w-4 h-4" />
             Déconnexion
@@ -647,107 +855,120 @@ export function ProfileView() {
         </section>
       )}
 
-      {/* Sub-Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {canBuy && (
-          <button
-            type="button"
-            onClick={() => setSubTab('orders')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-              subTab === 'orders'
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <ShoppingBag className="w-4 h-4" />
-            Mes commandes ({myPurchases.length})
-          </button>
-        )}
-        {(userProfile?.role === 'courier' || myDeliveries.length > 0) && (
-          <button
-            type="button"
-            onClick={() => setSubTab('courier')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-              subTab === 'courier'
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <Truck className="w-4 h-4" />
-            Mes livraisons ({myDeliveries.length})
-          </button>
-        )}
-        {canPublish && (
-          <button
-            type="button"
-            onClick={() => setSubTab('merchant')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-              subTab === 'merchant'
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <Store className="w-4 h-4" />
-            Tableau de bord Commerçant
-          </button>
-        )}
-        {userProfile?.role === 'merchant' && (
-          <button
-            type="button"
-            onClick={() => setSubTab('subscription')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-              subTab === 'subscription'
-                ? 'bg-emerald-600 text-white'
-                : merchantSubscription?.access && !merchantSubscription.access.allowed
-                  ? 'bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            Mon abonnement
-            {merchantSubscription?.access?.state === 'trial_active' && (
-              <span className="font-mono-num text-[11px] opacity-80">
-                (Essai {merchantSubscription.access.daysRemaining}j)
-              </span>
+      {/* Sub-Tabs with mobile swipe hint */}
+      <div className="space-y-1.5" data-no-swipe="true">
+        <div className="flex items-center overflow-x-auto no-scrollbar pb-1">
+          <div className="glass-pill inline-flex items-center gap-1 p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('accueil')}
+              className="glass-pill-item inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium whitespace-nowrap text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Accueil
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('orders')}
+              className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
+                subTab === 'orders'
+                  ? 'glass-pill-active font-bold'
+                  : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4" />
+              Commandes ({myPurchases.length})
+            </button>
+            {(userProfile?.role === 'courier' || myDeliveries.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setSubTab('courier')}
+                className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
+                  subTab === 'courier'
+                    ? 'glass-pill-active font-bold'
+                    : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Truck className="w-4 h-4" />
+                Livraisons ({myDeliveries.length})
+              </button>
             )}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setSubTab('notifications')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-            subTab === 'notifications'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-          }`}
-        >
-          <Bell className="w-4 h-4" />
-          Notifications ({notifications.filter((n) => !n.read).length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('account')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-            subTab === 'account'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-          }`}
-        >
-          <UserIcon className="w-4 h-4" />
-          Mon profil
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('settings')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-            subTab === 'settings'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-          }`}
-        >
-          <Settings className="w-4 h-4" />
-          Paramètres
-        </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('merchant')}
+              className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
+                subTab === 'merchant'
+                  ? 'glass-pill-active font-bold'
+                  : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Store className="w-4 h-4" />
+              Tableau de bord
+            </button>
+            {userProfile?.role === 'merchant' && (
+              <button
+                type="button"
+                onClick={() => setSubTab('subscription')}
+                className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
+                  subTab === 'subscription'
+                    ? 'bg-emerald-600 text-white font-bold'
+                    : merchantSubscription?.access && !merchantSubscription.access.allowed
+                      ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 font-semibold'
+                      : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <CreditCard className="w-4 h-4" />
+                Mon abonnement
+                {merchantSubscription?.access?.state === 'trial_active' && (
+                  <span className="font-mono-num text-[11px] opacity-80">
+                    (Essai {merchantSubscription.access.daysRemaining}j)
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSubTab('notifications')}
+              className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
+                subTab === 'notifications'
+                  ? 'glass-pill-active font-bold'
+                  : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+              Notifications ({notifications.filter((n) => !n.read).length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('account')}
+              className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
+                subTab === 'account'
+                  ? 'glass-pill-active font-bold'
+                  : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <UserIcon className="w-4 h-4" />
+              Profil
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('settings')}
+              className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
+                subTab === 'settings'
+                  ? 'glass-pill-active font-bold'
+                  : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              Paramètres
+            </button>
+          </div>
+        </div>
+        <p className="sm:hidden text-[11px] text-slate-400 flex items-center gap-1 px-1">
+          <ChevronLeft className="w-3 h-3" />
+          Glissez gauche / droite pour changer de rubrique
+          <ChevronRight className="w-3 h-3" />
+        </p>
       </div>
 
       {/* Tab Contents */}
@@ -1454,43 +1675,127 @@ export function ProfileView() {
       )}
 
       {subTab === 'notifications' && (
-        <div className="space-y-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800">
-            {notifications.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">Aucune notification pour le moment.</div>
-            ) : (
-              notifications.map((n) => (
-                <div
-                  key={n.id}
-                  className={`flex items-start gap-2 p-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
-                    n.read ? 'opacity-70' : 'bg-emerald-50/40 dark:bg-emerald-950/20'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => markNotifRead(n.id, n.linkTab)}
-                    className="flex-1 min-w-0 text-left"
+        <div className="space-y-3">
+          {notifications.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2">
+              <Bell className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" />
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                Aucune notification pour le moment.
+              </p>
+              <p className="text-xs text-slate-400">
+                Vos alertes de commandes, messages et boutiques suivies apparaîtront ici sous forme de cartes.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {notifications.map((n) => {
+                const matchedShop = n.targetShopId ? shops.find((s) => s.id === n.targetShopId) : undefined;
+                const avatarSrc = resolveMediaUrl(n.senderPhotoUrl || matchedShop?.logoUrl || '', '');
+                const senderLabel = n.senderName || matchedShop?.name || '';
+                const dateTimeLabel = formatNotifDateTime(n.createdAt);
+                const NotifIcon =
+                  n.type === 'order'
+                    ? ShoppingBag
+                    : n.type === 'message'
+                      ? MessageSquare
+                      : n.type === 'payment'
+                        ? CreditCard
+                        : Bell;
+
+                return (
+                  <article
+                    key={n.id}
+                    className={`group relative rounded-2xl border p-4 shadow-xs transition-all hover:shadow-sm ${
+                      n.read
+                        ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-85 hover:opacity-100'
+                        : 'bg-emerald-50/60 dark:bg-emerald-950/25 border-emerald-300 dark:border-emerald-800'
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{n.title}</p>
-                      <span className="text-[11px] text-slate-400 shrink-0">{formatRelativeDate(n.createdAt)}</span>
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void markNotifRead(n)}
+                        className="flex-1 min-w-0 flex items-start gap-3 text-left"
+                      >
+                        <div className="relative shrink-0">
+                          {avatarSrc ? (
+                            <img
+                              src={avatarSrc}
+                              alt={senderLabel || n.title}
+                              referrerPolicy="no-referrer"
+                              className="w-11 h-11 rounded-full object-cover border border-slate-200 dark:border-slate-700"
+                            />
+                          ) : (
+                            <div
+                              className={`w-11 h-11 rounded-full flex items-center justify-center ${
+                                n.read
+                                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                                  : 'bg-emerald-600 text-white'
+                              }`}
+                            >
+                              <NotifIcon className="w-5 h-5" />
+                            </div>
+                          )}
+                          {!n.read && (
+                            <span
+                              aria-label="Notification non lue"
+                              className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                            />
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              {senderLabel && (
+                                <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 truncate">
+                                  {senderLabel}
+                                </p>
+                              )}
+                              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 line-clamp-1">
+                                {n.title}
+                              </p>
+                            </div>
+                            {!n.read && (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                                Nouveau
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                            {n.body}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-1 text-[11px] text-slate-400">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              {dateTimeLabel || formatRelativeDate(n.createdAt)}
+                            </span>
+                            {dateTimeLabel && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatRelativeDate(n.createdAt)}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={deletingNotifId === n.id}
+                        onClick={() => void handleDeleteNotification(n.id)}
+                        aria-label="Supprimer la notification"
+                        title="Supprimer cette notification"
+                        className="glass-icon-btn h-9 w-9 text-slate-500 hover:text-rose-600 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{n.body}</p>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deletingNotifId === n.id}
-                    onClick={() => void handleDeleteNotification(n.id)}
-                    aria-label="Supprimer la notification"
-                    title="Supprimer cette notification"
-                    className="p-2 -m-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors shrink-0 disabled:opacity-50"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1579,9 +1884,94 @@ export function ProfileView() {
               />
             </div>
           </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+              <MapPin className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Localisation locale (Région → Département → Commune → Quartier)</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Région</label>
+                <select
+                  value={region}
+                  onChange={(e) => {
+                    const nextRegion = e.target.value;
+                    setRegion(nextRegion);
+                    setDepartment('');
+                    setCommune('');
+                    setQuartier('');
+                    setCity(nextRegion);
+                  }}
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  {REGION_NAMES.map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Département</label>
+                <select
+                  value={department}
+                  onChange={(e) => {
+                    setDepartment(e.target.value);
+                    setCommune('');
+                    setQuartier('');
+                  }}
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="">Sélectionner...</option>
+                  {availableDepartments.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Commune</label>
+                <select
+                  value={commune}
+                  onChange={(e) => {
+                    const nextCom = e.target.value;
+                    setCommune(nextCom);
+                    setQuartier('');
+                    if (nextCom) setCity(nextCom);
+                  }}
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                >
+                  <option value="">Sélectionner...</option>
+                  {availableCommunes.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">Quartier</label>
+                {availableQuartiers.length > 0 ? (
+                  <select
+                    value={quartier}
+                    onChange={(e) => setQuartier(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    <option value="">Sélectionner...</option>
+                    {availableQuartiers.map((q) => (
+                      <option key={q} value={q}>{q}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={quartier}
+                    onChange={(e) => setQuartier(e.target.value)}
+                    placeholder="Ex : Liberté 6, Grand Yoff..."
+                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Ville</label>
+              <label className="block text-xs text-slate-500 mb-1">Ville principale</label>
               <input
                 type="text"
                 value={city}
@@ -1591,17 +1981,15 @@ export function ProfileView() {
             </div>
             <div>
               <label className="block text-xs text-slate-500 mb-1">Type de compte</label>
-              <div className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium">
+              <div className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-semibold">
                 {isAdmin
-                  ? 'Administrateur'
-                  : userProfile?.role === 'merchant'
-                    ? 'Commerçant'
-                    : userProfile?.role === 'courier'
-                      ? 'Livreur'
-                      : 'Client'}
+                  ? 'Administrateur (Accès complet)'
+                  : userProfile?.role === 'courier'
+                    ? 'Livreur · Compte unifié'
+                    : 'Compte unifié (Acheter & Vendre)'}
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                Le type de compte est verrouillé après l’inscription.
+                Un seul compte vous permet d’acheter des produits et de publier les vôtres.
               </p>
             </div>
           </div>
@@ -1734,31 +2122,137 @@ export function ProfileView() {
             </a>
           </section>
 
-          {userProfile?.role === 'client' && (
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                  <Store className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                    Devenir commerçant
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Ouvrir une boutique et publier vos produits sur SHOP CONNECT.
-                  </p>
-                </div>
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Store className="w-5 h-5" />
               </div>
-              <button
-                type="button"
-                onClick={() => setSubTab('upgrade')}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Store className="w-4 h-4" />
-                Devenir commerçant
-              </button>
-            </section>
-          )}
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {myShop ? 'Gérer ma boutique & mon tableau de bord' : 'Ouvrir ma boutique commerçant'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Votre compte unifié permet d’acheter et de vendre librement sur CHOP-CONNECT.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (myShop ? setSubTab('merchant') : setActiveTab('publier'))}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Store className="w-4 h-4" />
+              {myShop ? 'Ouvrir mon tableau de bord' : 'Créer ma boutique'}
+            </button>
+          </section>
+
+          {/* Rapprochement sécurisé des contacts (opt-in) */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4 lg:col-span-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Users className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Découvrir les commerçants de mes contacts (optionnel)</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Confidentialité stricte : vos numéros sont hachés localement (SHA-256) sur cet appareil. Aucun carnet d’adresses brut n’est envoyé, stocké ni exposé.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={contactBusy}
+                  onClick={async () => {
+                    setContactBusy(true);
+                    try {
+                      saveContactMatchConsent(true);
+                      setContactConsent(true);
+                      if (supportsContactPickerApi()) {
+                        const res = await pickAndHashContacts();
+                        refreshMatchedContactHashes();
+                        notifyToast(
+                          res.addedCount > 0
+                            ? `${res.addedCount} contact(s) rapproché(s) localement de façon sécurisée.`
+                            : 'Aucun nouveau numéro sélectionné.',
+                          res.addedCount > 0 ? 'success' : 'info',
+                        );
+                      } else {
+                        setShowManualPhones(true);
+                        notifyToast(
+                          'Votre navigateur ne propose pas le sélecteur de contacts. Saisissez les numéros ci-dessous.',
+                          'info',
+                        );
+                      }
+                    } catch (err) {
+                      notifyToast(getFriendlyErrorMessage(err, 'Accès aux contacts annulé.'), 'info');
+                    } finally {
+                      setContactBusy(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  {supportsContactPickerApi() ? 'Autoriser et choisir des contacts' : 'Ajouter des numéros'}
+                </button>
+                {(contactConsent || matchedContactHashes.size > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearContactMatchData();
+                      setContactConsent(false);
+                      setShowManualPhones(false);
+                      setManualPhonesInput('');
+                      refreshMatchedContactHashes();
+                      notifyToast('Empreintes de contacts supprimées de cet appareil.', 'info');
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                  >
+                    Retirer
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {matchedContactHashes.size > 0 && (
+              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                {matchedContactHashes.size} empreinte(s) SHA-256 active(s) uniquement sur votre appareil pour le fil intelligent.
+              </p>
+            )}
+
+            {(showManualPhones || !supportsContactPickerApi()) && (
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <input
+                  type="text"
+                  value={manualPhonesInput}
+                  onChange={(e) => setManualPhonesInput(e.target.value)}
+                  placeholder="Numéros séparés par des virgules (ex : 77 123 45 67, 78 ...)"
+                  className="flex-1 min-w-0 px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+                <button
+                  type="button"
+                  disabled={contactBusy || !manualPhonesInput.trim()}
+                  onClick={async () => {
+                    setContactBusy(true);
+                    try {
+                      saveContactMatchConsent(true);
+                      setContactConsent(true);
+                      const res = await addManualPhonesToHashes(manualPhonesInput);
+                      setManualPhonesInput('');
+                      refreshMatchedContactHashes();
+                      notifyToast(`${res.addedCount} numéro(s) haché(s) localement.`, 'success');
+                    } catch {
+                      notifyToast('Impossible de traiter ces numéros.', 'error');
+                    } finally {
+                      setContactBusy(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50 shrink-0"
+                >
+                  Hacher & activer
+                </button>
+              </div>
+            )}
+          </section>
 
           {isAdmin && (
             <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
@@ -2275,6 +2769,148 @@ export function ProfileView() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+            {/* Cycle de vie du compte : Désactivation temporaire & Suppression définitive */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="flex items-center gap-2">
+                <UserX className="w-4 h-4 text-rose-600" />
+                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                  Gestion du compte
+                </h4>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                La <strong>déconnexion</strong> conserve votre compte et vos publications visibles. La <strong>désactivation</strong> masque temporairement votre boutique et vos produits jusqu’à votre retour. La <strong>suppression définitive</strong> anonymise vos données personnelles et retire vos publications.
+              </p>
+
+              <div className="flex flex-wrap gap-2">
+                {isDeactivated ? (
+                  <button
+                    type="button"
+                    disabled={accountActionBusy !== null}
+                    onClick={async () => {
+                      setAccountActionBusy('reactivate');
+                      try {
+                        await reactivateAccount();
+                      } finally {
+                        setAccountActionBusy(null);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    Réactiver mon compte
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={accountActionBusy !== null}
+                    onClick={() => {
+                      setConfirmDeactivate((v) => !v);
+                      setConfirmDeleteAccount(false);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    Désactiver temporairement
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={accountActionBusy !== null}
+                  onClick={() => {
+                    setConfirmDeleteAccount((v) => !v);
+                    setConfirmDeactivate(false);
+                    setDeleteConfirmText('');
+                  }}
+                  className="px-4 py-2 rounded-xl border border-rose-300 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Supprimer définitivement
+                </button>
+              </div>
+
+              {confirmDeactivate && !isDeactivated && (
+                <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 space-y-2.5">
+                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                    Confirmer la désactivation temporaire de votre compte ?
+                  </p>
+                  <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
+                    Votre boutique et vos produits seront masqués jusqu’à ce que vous vous reconnectiez et cliquiez sur « Réactiver ».
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={accountActionBusy !== null}
+                      onClick={async () => {
+                        setAccountActionBusy('deactivate');
+                        try {
+                          await deactivateAccount();
+                          setConfirmDeactivate(false);
+                        } finally {
+                          setAccountActionBusy(null);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-60"
+                    >
+                      {accountActionBusy === 'deactivate' ? 'Désactivation...' : 'Oui, désactiver'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeactivate(false)}
+                      className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {confirmDeleteAccount && (
+                <div className="p-4 rounded-xl border border-rose-300 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 space-y-2.5">
+                  <p className="text-xs font-bold text-rose-900 dark:text-rose-200">
+                    Action irréversible — Suppression définitive du compte
+                  </p>
+                  <p className="text-[11px] text-rose-800/90 dark:text-rose-300/90">
+                    Saisissez <strong>SUPPRIMER</strong> ci-dessous pour anonymiser vos données personnelles, masquer votre boutique/produits et supprimer votre compte d’authentification.
+                  </p>
+                  <input
+                    type="text"
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    placeholder="Tapez SUPPRIMER"
+                    className="w-full sm:w-56 px-3 py-2 text-xs rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-950"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={accountActionBusy !== null || deleteConfirmText.trim().toUpperCase() !== 'SUPPRIMER'}
+                      onClick={async () => {
+                        setAccountActionBusy('delete');
+                        try {
+                          await permanentlyDeleteAccount();
+                          setConfirmDeleteAccount(false);
+                        } finally {
+                          setAccountActionBusy(null);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      {accountActionBusy === 'delete' ? 'Suppression...' : 'Confirmer la suppression'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteAccount(false);
+                        setDeleteConfirmText('');
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                    >
+                      Annuler
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

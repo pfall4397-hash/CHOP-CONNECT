@@ -153,7 +153,7 @@ export function CartCheckoutDrawer() {
       return;
     }
     if (!canBuy) {
-      notifyToast('Les achats et commandes sont strictement réservés aux comptes Client.', 'error');
+      notifyToast('Un compte actif est requis pour finaliser vos achats.', 'error');
       return;
     }
     if (!firebaseUser.emailVerified) {
@@ -247,6 +247,12 @@ export function CartCheckoutDrawer() {
           if (cachedShop.isActive === false) {
             throw new Error(`La boutique « ${cachedShop.name} » est actuellement indisponible.`);
           }
+          if (cachedShop.isOpen === false) {
+            throw new Error(`Boutique fermée : « ${cachedShop.name} » ne prend actuellement pas de commandes.`);
+          }
+          if (cachedShop.ownerId === firebaseUser.uid) {
+            throw new Error(`Vous ne pouvez pas acheter dans votre propre boutique « ${cachedShop.name} ».`);
+          }
           resolvedShopMap.set(shopId, cachedShop);
         } else if (!DEMO_SHOP_IDS.has(shopId)) {
           try {
@@ -257,6 +263,12 @@ export function CartCheckoutDrawer() {
             const liveShop = { ...(shopSnap.data() as Shop), id: shopSnap.id };
             if (liveShop.isActive === false) {
               throw new Error(`La boutique « ${liveShop.name} » est actuellement indisponible.`);
+            }
+            if (liveShop.isOpen === false) {
+              throw new Error(`Boutique fermée : « ${liveShop.name} » ne prend actuellement pas de commandes.`);
+            }
+            if (liveShop.ownerId === firebaseUser.uid) {
+              throw new Error(`Vous ne pouvez pas acheter dans votre propre boutique « ${liveShop.name} ».`);
             }
             resolvedShopMap.set(shopId, liveShop);
           } catch (shopErr) {
@@ -600,7 +612,7 @@ export function CartCheckoutDrawer() {
             type="button"
             onClick={closeDrawer}
             aria-label="Fermer le panier"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            className="glass-icon-btn h-10 w-10"
           >
             <X className="w-5 h-5" />
           </button>
@@ -611,10 +623,10 @@ export function CartCheckoutDrawer() {
             <div className="py-16 text-center space-y-3">
               <ShoppingBag className="w-10 h-10 text-slate-400 mx-auto" />
               <p className="text-base font-bold text-slate-900 dark:text-slate-100">
-                Achats réservés aux comptes Client
+                Compte temporairement désactivé
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                Votre compte {userProfile?.role === 'merchant' ? 'Commerçant' : userProfile?.role === 'admin' ? 'Administrateur' : 'Livreur'} ne peut pas passer de commande ni utiliser le panier.
+                Réactivez votre compte depuis l’onglet Profil pour passer de nouvelles commandes.
               </p>
             </div>
           ) : confirmedOrders.length > 0 ? (

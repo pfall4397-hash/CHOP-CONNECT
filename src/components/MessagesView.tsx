@@ -73,6 +73,10 @@ function getDateObj(value: unknown): Date | null {
     const d = (value as { toDate: () => Date }).toDate();
     return Number.isNaN(d.getTime()) ? null : d;
   }
+  if (typeof value === 'object' && value !== null && 'seconds' in value && typeof (value as { seconds: unknown }).seconds === 'number') {
+    const d = new Date((value as { seconds: number }).seconds * 1000);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
   if (typeof value === 'number' || typeof value === 'string') {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? null : d;
@@ -133,6 +137,8 @@ export function MessagesView() {
     activeConversationId,
     setActiveConversationId,
     products,
+    shops,
+    setSelectedShopView,
     addToCart,
     setIsCartOpen,
     setIsAuthModalOpen,
@@ -950,13 +956,13 @@ export function MessagesView() {
             </span>
           </div>
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-600/80 dark:text-white/75 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
             <input
               type="text"
               value={contactSearch}
               onChange={(e) => setContactSearch(e.target.value)}
-              placeholder="Rechercher un contact..."
-              className="w-full h-9 pl-9 pr-8 text-xs rounded-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+              placeholder="Rechercher"
+              className="glass-input w-full h-10 pl-10 pr-9 text-xs font-medium"
             />
             {contactSearch && (
               <button
@@ -971,7 +977,7 @@ export function MessagesView() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80" role="list">
+        <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-2.5 bg-slate-50/60 dark:bg-slate-950/40" role="list">
           {filteredConversations.length === 0 ? (
             <div className="p-8 text-center space-y-2">
               <MessageCircle className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" />
@@ -988,6 +994,10 @@ export function MessagesView() {
             filteredConversations.map((conv) => {
               const peerId = conv.participantIds.find((id) => id !== firebaseUser.uid) || '';
               const peerName = conv.participantNames?.[peerId] || conv.shopName || 'Boutique';
+              const matchedShop =
+                (conv.shopId ? shops.find((s) => s.id === conv.shopId) : undefined) ||
+                shops.find((s) => s.ownerId === peerId);
+              const peerAvatarUrl = matchedShop?.logoUrl ? resolveMediaUrl(matchedShop.logoUrl, '') : '';
               const isOnline = onlineUserIds.includes(peerId);
               const selected = activeConv?.id === conv.id;
               const unread = Boolean(conv.unreadFor?.includes(firebaseUser.uid));
@@ -998,10 +1008,12 @@ export function MessagesView() {
                 <div
                   key={conv.id}
                   role="listitem"
-                  className={`group px-3 py-3 transition-colors ${
+                  className={`group rounded-2xl border p-3 transition-all shadow-xs ${
                     selected
-                      ? 'bg-[#f0f2f5] dark:bg-emerald-950/35'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 shadow-sm'
+                      : unread
+                        ? 'bg-white dark:bg-slate-900 border-emerald-200 dark:border-emerald-900/70 hover:border-emerald-300'
+                        : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                   }`}
                 >
                   <div className="flex items-center gap-3">
@@ -1014,11 +1026,20 @@ export function MessagesView() {
                       className="flex-1 min-w-0 text-left flex items-center gap-3"
                     >
                       <div className="relative shrink-0">
-                        <div
-                          className={`w-11 h-11 rounded-full ${getAvatarTone(peerId || peerName)} text-white text-xs font-bold flex items-center justify-center`}
-                        >
-                          {getInitials(peerName)}
-                        </div>
+                        {peerAvatarUrl ? (
+                          <img
+                            src={peerAvatarUrl}
+                            alt={peerName}
+                            referrerPolicy="no-referrer"
+                            className="w-12 h-12 rounded-full object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
+                          />
+                        ) : (
+                          <div
+                            className={`w-12 h-12 rounded-full ${getAvatarTone(peerId || peerName)} text-white text-xs font-bold flex items-center justify-center`}
+                          >
+                            {getInitials(peerName)}
+                          </div>
+                        )}
                         {isOnline && (
                           <span
                             title="En ligne"
@@ -1028,15 +1049,15 @@ export function MessagesView() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`text-sm truncate ${unread ? 'font-bold text-slate-950 dark:text-white' : 'font-semibold text-slate-900 dark:text-slate-100'}`}>
+                          <span className={`text-sm truncate ${unread ? 'font-extrabold text-slate-950 dark:text-white' : 'font-semibold text-slate-900 dark:text-slate-100'}`}>
                             {peerName}
                           </span>
-                          <span className={`text-[11px] shrink-0 ${unread ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-400'}`}>
+                          <span className={`text-[11px] shrink-0 ${unread ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-slate-400'}`}>
                             {formatBubbleTime(conv.updatedAt) || formatRelativeDate(conv.updatedAt)}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-2 mt-0.5">
-                          <p className={`text-xs truncate flex items-center gap-1 ${unread ? 'text-slate-900 dark:text-slate-100 font-medium' : 'text-slate-500 dark:text-slate-400'}`}>
+                        <div className="flex items-center justify-between gap-2 mt-1">
+                          <p className={`text-xs truncate flex items-center gap-1 ${unread ? 'text-slate-900 dark:text-slate-100 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>
                             {sentByMe && (
                               <CheckCheck
                                 className={`w-3.5 h-3.5 shrink-0 ${
@@ -1047,7 +1068,12 @@ export function MessagesView() {
                             <span className="truncate">{conv.lastMessage || 'Ouvrir la discussion'}</span>
                           </p>
                           {unread && (
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" aria-label="Nouveau message" />
+                            <span
+                              className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0"
+                              aria-label="Message non lu"
+                            >
+                              Nouveau
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1059,7 +1085,7 @@ export function MessagesView() {
                         onClick={() => setConfirmDeleteConvId(conv.id)}
                         aria-label={`Supprimer le contact ${peerName}`}
                         title="Supprimer ce contact"
-                        className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0 transition-colors sm:opacity-70 sm:group-hover:opacity-100"
+                        className="glass-icon-btn h-8 w-8 text-slate-500 hover:text-rose-600 sm:opacity-75 sm:group-hover:opacity-100"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1124,12 +1150,22 @@ export function MessagesView() {
                 <button
                   type="button"
                   onClick={() => setActiveConversationId(null)}
-                  className="lg:hidden p-2 -ml-1 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className="lg:hidden glass-icon-btn h-9 w-9 -ml-1"
                   aria-label="Retour aux discussions"
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
-                <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const matched =
+                      (activeConv.shopId ? shops.find((s) => s.id === activeConv.shopId) : undefined) ||
+                      shops.find((s) => s.ownerId === otherParticipantId);
+                    if (matched) setSelectedShopView(matched);
+                  }}
+                  title="Ouvrir la page publique de la boutique"
+                  className="relative shrink-0 rounded-full hover:opacity-90 transition-opacity"
+                >
                   <div
                     className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full ${getAvatarTone(otherParticipantId || otherName)} text-white text-xs font-bold flex items-center justify-center`}
                   >
@@ -1138,7 +1174,7 @@ export function MessagesView() {
                   {onlineUserIds.includes(otherParticipantId) && (
                     <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-[#f0f2f5] dark:ring-slate-900" />
                   )}
-                </div>
+                </button>
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                     {otherName}
@@ -1153,12 +1189,12 @@ export function MessagesView() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => startCall('audio')}
                   title="Appel audio"
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className="glass-icon-btn h-9 w-9"
                 >
                   <Phone className="w-4 h-4" />
                 </button>
@@ -1166,7 +1202,7 @@ export function MessagesView() {
                   type="button"
                   onClick={() => startCall('video')}
                   title="Appel vidéo"
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className="glass-icon-btn h-9 w-9"
                 >
                   <Video className="w-4 h-4" />
                 </button>
@@ -1175,7 +1211,7 @@ export function MessagesView() {
                   onClick={() => setConfirmDeleteConvId(activeConv.id)}
                   title="Supprimer ce contact"
                   aria-label="Supprimer ce contact"
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:bg-rose-100/70 dark:hover:bg-rose-950/40"
+                  className="glass-icon-btn h-9 w-9 hover:text-rose-600"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -1183,8 +1219,8 @@ export function MessagesView() {
                   type="button"
                   onClick={handleBlockToggle}
                   title={isOtherBlocked ? 'Débloquer' : 'Bloquer'}
-                  className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full ${
-                    isOtherBlocked ? 'text-rose-600 bg-rose-100 dark:bg-rose-950/40' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  className={`glass-icon-btn h-9 w-9 ${
+                    isOtherBlocked ? 'glass-icon-btn-active text-rose-600' : ''
                   }`}
                 >
                   <Ban className="w-4 h-4" />
@@ -1193,7 +1229,7 @@ export function MessagesView() {
                   type="button"
                   onClick={handleReportUser}
                   title="Signaler l'utilisateur"
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className="glass-icon-btn h-9 w-9 hover:text-rose-600"
                 >
                   <ShieldAlert className="w-4 h-4" />
                 </button>
@@ -1526,22 +1562,20 @@ export function MessagesView() {
                 }}
                 disabled={isOtherBlocked}
                 title="Emojis"
-                className={`min-h-[40px] min-w-[36px] flex items-center justify-center rounded-full shrink-0 disabled:opacity-50 ${
-                  showEmojiPicker
-                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                className={`glass-icon-btn h-8 w-8 disabled:opacity-50 ${
+                  showEmojiPicker ? 'glass-icon-btn-active' : ''
                 }`}
               >
-                <Smile className="w-5 h-5" />
+                <Smile className="w-4 h-4" />
               </button>
 
               <label
                 title="Envoyer photo ou vidéo"
-                className={`min-h-[40px] min-w-[36px] flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0 ${
+                className={`glass-icon-btn h-8 w-8 ${
                   uploadingMedia || isOtherBlocked ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
                 }`}
               >
-                <ImagePlus className="w-5 h-5" />
+                <ImagePlus className="w-4 h-4" />
                 <input
                   type="file"
                   accept="image/*,video/*"
@@ -1559,13 +1593,11 @@ export function MessagesView() {
                 }}
                 disabled={isOtherBlocked}
                 title="Envoyer un lien produit"
-                className={`min-h-[40px] min-w-[36px] flex items-center justify-center rounded-full shrink-0 disabled:opacity-50 ${
-                  showProductPicker
-                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                className={`glass-icon-btn h-8 w-8 disabled:opacity-50 ${
+                  showProductPicker ? 'glass-icon-btn-active' : ''
                 }`}
               >
-                <Package className="w-5 h-5" />
+                <Package className="w-4 h-4" />
               </button>
 
               <input
@@ -1589,10 +1621,10 @@ export function MessagesView() {
                 disabled={uploadingMedia || isOtherBlocked}
                 aria-label={recordingVoice ? 'Arrêter et envoyer vocal' : 'Message vocal'}
                 title={recordingVoice ? 'Arrêter et envoyer vocal' : 'Message vocal'}
-                className={`min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] px-2 flex items-center justify-center gap-1 rounded-full shrink-0 disabled:opacity-50 transition-colors ${
+                className={`h-10 sm:h-11 px-2.5 gap-1 disabled:opacity-50 ${
                   recordingVoice
-                    ? 'bg-rose-600 text-white animate-pulse'
-                    : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-300/80 dark:hover:bg-slate-700'
+                    ? 'rounded-full bg-rose-600 text-white border border-white/25 inline-flex items-center justify-center animate-pulse'
+                    : 'glass-icon-btn w-10 sm:w-11'
                 }`}
               >
                 {recordingVoice ? <Square className="w-4 h-4" /> : <Mic className="w-5 h-5" />}
@@ -1603,7 +1635,7 @@ export function MessagesView() {
                 type="submit"
                 disabled={sending || !textDraft.trim() || isOtherBlocked || recordingVoice}
                 aria-label="Envoyer"
-                className="min-h-[40px] min-w-[40px] sm:min-h-[42px] sm:min-w-[42px] flex items-center justify-center rounded-full bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-45 shrink-0 shadow-xs"
+                className="h-10 w-10 sm:h-11 sm:w-11 flex items-center justify-center rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border border-white/25 disabled:opacity-45 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_4px_14px_rgba(16,185,129,0.28)]"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -1622,7 +1654,7 @@ export function MessagesView() {
             type="button"
             onClick={() => setLightboxImageUrl(null)}
             aria-label="Fermer l'image"
-            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center"
+            className="glass-icon-btn-dark absolute top-4 right-4 h-11 w-11"
           >
             <X className="w-5 h-5" />
           </button>

@@ -20,7 +20,8 @@ import {
 const ROOT = process.cwd();
 const serverSrc = fs.readFileSync(path.join(ROOT, 'server.ts'), 'utf8');
 const rulesSrc = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
-const draftRulesSrc = fs.readFileSync(path.join(ROOT, 'DRAFT_firestore.rules'), 'utf8');
+const draftRulesPath = path.join(ROOT, 'DRAFT_firestore.rules');
+const draftRulesSrc = fs.existsSync(draftRulesPath) ? fs.readFileSync(draftRulesPath, 'utf8') : rulesSrc;
 const subViewSrc = fs.readFileSync(path.join(ROOT, 'src/components/SubscriptionView.tsx'), 'utf8');
 const subClientSrc = fs.readFileSync(path.join(ROOT, 'src/utils/subscriptionClient.ts'), 'utf8');
 

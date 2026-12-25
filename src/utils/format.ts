@@ -5,6 +5,11 @@ export function formatXOF(amount: number): string {
   return `${new Intl.NumberFormat('fr-FR').format(safe)} FCFA`;
 }
 
+export function formatCompactNumber(value: number): string {
+  const safe = Number.isFinite(value) ? Math.max(0, value) : 0;
+  return new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 }).format(safe);
+}
+
 export function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || 'id';
 }
@@ -25,13 +30,15 @@ export function formatRelativeDate(value: unknown): string {
   let date: Date | null = null;
   if (typeof value === 'object' && value !== null && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
     date = (value as { toDate: () => Date }).toDate();
+  } else if (typeof value === 'object' && value !== null && 'seconds' in value && typeof (value as { seconds: unknown }).seconds === 'number') {
+    date = new Date((value as { seconds: number }).seconds * 1000);
   } else if (value instanceof Date) {
     date = value;
   } else if (typeof value === 'string' || typeof value === 'number') {
     date = new Date(value);
   }
   if (!date || Number.isNaN(date.getTime())) return 'Récent';
-  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
   if (diffSec < 60) return 'À l’instant';
   if (diffSec < 3600) return `Il y a ${Math.floor(diffSec / 60)} min`;
   if (diffSec < 86400) return `Il y a ${Math.floor(diffSec / 3600)} h`;
@@ -109,7 +116,7 @@ export function formatYoutubePublishedAt(
   return {
     relativeLabel,
     timeLabel,
-    fullTitle: `Publié le ${dateLabel} à ${timeLabel}`,
+    fullTitle: `Publié le ${dateLabel}`,
     iso: date.toISOString(),
   };
 }

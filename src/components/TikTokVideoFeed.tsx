@@ -190,7 +190,7 @@ function VideoCommentsSheet({
             type="button"
             onClick={onClose}
             aria-label="Fermer les commentaires"
-            className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="glass-icon-btn h-9 w-9"
           >
             <X className="w-4 h-4" />
           </button>
@@ -243,9 +243,9 @@ function VideoCommentsSheet({
           <button
             type="submit"
             disabled={sending || !draft.trim()}
-            className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+            className="h-10 w-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border border-white/20 inline-flex items-center justify-center disabled:opacity-50 shrink-0"
           >
-            <Send className="w-3.5 h-3.5" />
+            <Send className="w-4 h-4" />
           </button>
         </form>
       </div>
@@ -456,7 +456,7 @@ const VideoSlide = React.memo(function VideoSlide({
             type="button"
             onClick={togglePlayPause}
             aria-label="Lire la vidéo"
-            className="absolute inset-0 m-auto w-16 h-16 rounded-full bg-black/50 backdrop-blur-sm text-white flex items-center justify-center z-10"
+            className="glass-icon-btn-dark absolute inset-0 m-auto w-16 h-16 z-10"
           >
             <Play className="w-8 h-8 fill-current ml-1" />
           </button>
@@ -470,7 +470,7 @@ const VideoSlide = React.memo(function VideoSlide({
             onToggleMute();
           }}
           aria-label={muted ? 'Activer le son' : 'Couper le son'}
-          className="absolute top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-3.5 sm:right-4 min-h-[42px] min-w-[42px] rounded-full bg-black/45 backdrop-blur-sm text-white flex items-center justify-center hover:bg-black/65 transition-colors z-20"
+          className="glass-icon-btn-dark absolute top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-3.5 sm:right-4 h-11 w-11 z-20"
         >
           {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
         </button>
@@ -515,8 +515,10 @@ const VideoSlide = React.memo(function VideoSlide({
             className="flex flex-col items-center gap-1 text-white active:scale-90 transition-transform"
           >
             <span
-              className={`w-11 h-11 rounded-full flex items-center justify-center backdrop-blur-sm ${
-                isLiked ? 'bg-rose-600 text-white' : 'bg-black/45 text-white'
+              className={`w-11 h-11 ${
+                isLiked
+                  ? 'rounded-full bg-rose-600/90 border border-white/30 text-white backdrop-blur-xl flex items-center justify-center shadow-lg'
+                  : 'glass-icon-btn-dark'
               }`}
             >
               <Heart className={`w-5 h-5 ${isLiked ? 'fill-current' : ''}`} />
@@ -530,7 +532,7 @@ const VideoSlide = React.memo(function VideoSlide({
             aria-label="Commentaires"
             className="flex flex-col items-center gap-1 text-white active:scale-90 transition-transform"
           >
-            <span className="w-11 h-11 rounded-full bg-black/45 backdrop-blur-sm flex items-center justify-center">
+            <span className="glass-icon-btn-dark w-11 h-11">
               <MessageCircle className="w-5 h-5" />
             </span>
             <span className="text-[11px] font-bold tabular-nums drop-shadow">{displayedCommentsCount}</span>
@@ -542,7 +544,7 @@ const VideoSlide = React.memo(function VideoSlide({
             aria-label="Partager"
             className="flex flex-col items-center gap-1 text-white active:scale-90 transition-transform"
           >
-            <span className="w-11 h-11 rounded-full bg-black/45 backdrop-blur-sm flex items-center justify-center">
+            <span className="glass-icon-btn-dark w-11 h-11">
               <Share2 className="w-5 h-5" />
             </span>
             <span className="text-[11px] font-bold drop-shadow">Partager</span>
@@ -601,7 +603,7 @@ const VideoSlide = React.memo(function VideoSlide({
                 type="button"
                 disabled={product.stock <= 0}
                 onClick={onBuyNow}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-lg disabled:opacity-50"
+                className="min-h-[44px] px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white border border-white/25 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-lg disabled:opacity-50"
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>{product.stock > 0 ? 'Acheter' : 'Épuisé'}</span>
@@ -610,7 +612,7 @@ const VideoSlide = React.memo(function VideoSlide({
             <button
               type="button"
               onClick={onOpenShop}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="glass-icon-btn-dark h-11 px-4 text-xs font-semibold gap-1.5"
             >
               <Store className="w-4 h-4" />
               <span>Boutique</span>
@@ -844,7 +846,7 @@ export function TikTokVideoFeed({
           type="button"
           onClick={onClose}
           aria-label="Quitter le mode vidéo"
-          className="pointer-events-auto min-h-[42px] px-3 rounded-full bg-black/50 backdrop-blur-sm text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-black/70 transition-colors"
+          className="pointer-events-auto glass-icon-btn-dark h-11 px-3.5 text-xs font-bold gap-1.5"
         >
           <X className="w-5 h-5" />
           <span className="hidden sm:inline">Fermer</span>
@@ -859,7 +861,7 @@ export function TikTokVideoFeed({
             disabled={activeIndex <= 0}
             onClick={() => scrollToIndex(activeIndex - 1)}
             aria-label="Vidéo précédente"
-            className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white flex items-center justify-center disabled:opacity-30 transition-colors"
+            className="glass-icon-btn-dark w-11 h-11 disabled:opacity-30"
           >
             <ChevronUp className="w-6 h-6" />
           </button>
@@ -868,7 +870,7 @@ export function TikTokVideoFeed({
             disabled={activeIndex >= videoProducts.length - 1}
             onClick={() => scrollToIndex(activeIndex + 1)}
             aria-label="Vidéo suivante"
-            className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white flex items-center justify-center disabled:opacity-30 transition-colors"
+            className="glass-icon-btn-dark w-11 h-11 disabled:opacity-30"
           >
             <ChevronDown className="w-6 h-6" />
           </button>

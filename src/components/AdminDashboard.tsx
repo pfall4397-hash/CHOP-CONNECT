@@ -1,11 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShieldCheck,
-  Store,
-  Users,
-  Package,
-  CreditCard,
-  Flag,
   CheckCircle2,
   Database,
   RotateCcw,

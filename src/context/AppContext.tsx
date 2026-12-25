@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type { User } from 'firebase/auth';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -82,6 +83,12 @@ import {
   type NotificationCategoryPrefs,
 } from '../utils/browserNotifications';
 import type { PermissionStatusState } from '../utils/mediaPermissions';
+import {
+  clearContactMatchData,
+  hashPhoneSha256,
+  loadMatchedContactHashes,
+} from '../utils/contactMatch';
+import { inferRegionFromCity } from '../data/senegalLocations';
 
 function getTimestampMs(val: unknown): number {
   if (!val) return 0;
@@ -140,6 +147,10 @@ interface AppContextValue {
   clearCart: () => void;
   selectedShopView: Shop | null;
   setSelectedShopView: (shop: Shop | null) => void;
+  selectedMarketCity: string;
+  setSelectedMarketCity: (city: string) => void;
+  matchedContactHashes: Set<string>;
+  refreshMatchedContactHashes: () => void;
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
   openChatWithMerchant: (shop: Shop, product?: Product) => Promise<void>;
@@ -152,14 +163,25 @@ interface AppContextValue {
     phone: string;
     password: string;
     role: UserRole;
+    region?: string;
+    department?: string;
+    commune?: string;
+    quartier?: string;
+    city?: string;
   }) => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<{ emailVerified: boolean }>;
   resetPassword: (email: string) => Promise<void>;
   resendEmailVerification: () => Promise<void>;
   reloadUserVerification: () => Promise<boolean>;
   logout: () => Promise<void>;
+  deactivateAccount: () => Promise<void>;
+  reactivateAccount: () => Promise<void>;
+  permanentlyDeleteAccount: () => Promise<void>;
   updateUserProfile: (patch: Partial<UserProfile>) => Promise<void>;
-  uploadMediaFile: (file: File) => Promise<{ url: string; mediaType: 'image' | 'video' | 'voice' }>;
+  uploadMediaFile: (
+    file: File,
+    onProgress?: (percent: number) => void,
+  ) => Promise<{ url: string; mediaType: 'image' | 'video' | 'voice' }>;
   storedFiles: StoredMediaFile[];
   refreshStoredFiles: () => Promise<void>;
   deleteStoredFile: (filename: string) => Promise<void>;
@@ -171,9 +193,10 @@ interface AppContextValue {
   merchantSubscriptionLoading: boolean;
   merchantSubscriptionError: string | null;
   refreshMerchantSubscription: () => Promise<void>;
-  profileSubTabRequest: 'subscription' | null;
+  profileSubTabRequest: 'subscription' | 'orders' | 'dashboard' | 'notifications' | 'account' | 'settings' | null;
   clearProfileSubTabRequest: () => void;
   openSubscriptionTab: () => void;
+  openProfileSubTab: (tab: 'subscription' | 'orders' | 'dashboard' | 'notifications' | 'account' | 'settings') => void;
   isSocketConnected: boolean;
   onlineUserIds: string[];
   sendSignal: (payload: Record<string, unknown>) => boolean;
@@ -258,6 +281,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [selectedShopView, setSelectedShopView] = useState<Shop | null>(null);
+  const [selectedMarketCity, setSelectedMarketCityState] = useState<string>(() => {
+    try {
+      return localStorage.getItem('chopconnect_market_city') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  const setSelectedMarketCity = useCallback((city: string) => {
+    const clean = (city || 'all').trim() || 'all';
+    setSelectedMarketCityState(clean);
+    try {
+      localStorage.setItem('chopconnect_market_city', clean);
+      localStorage.setItem('chopconnect_market_city_explicit', '1');
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+  const [matchedContactHashes, setMatchedContactHashes] = useState<Set<string>>(() =>
+    loadMatchedContactHashes(),
+  );
+  const refreshMatchedContactHashes = useCallback(() => {
+    setMatchedContactHashes(loadMatchedContactHashes());
+  }, []);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [commissionRate, setCommissionRate] = useState(0.05);
@@ -267,11 +313,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [merchantSubscription, setMerchantSubscription] = useState<MerchantSubscriptionSummary | null>(null);
   const [merchantSubscriptionLoading, setMerchantSubscriptionLoading] = useState(false);
   const [merchantSubscriptionError, setMerchantSubscriptionError] = useState<string | null>(null);
-  const [profileSubTabRequest, setProfileSubTabRequest] = useState<'subscription' | null>(null);
+  const [profileSubTabRequest, setProfileSubTabRequest] = useState<
+    'subscription' | 'orders' | 'dashboard' | 'notifications' | 'account' | 'settings' | null
+  >(null);
 
   const clearProfileSubTabRequest = useCallback(() => {
     setProfileSubTabRequest(null);
   }, []);
+
+  const openProfileSubTab = useCallback(
+    (tab: 'subscription' | 'orders' | 'dashboard' | 'notifications' | 'account' | 'settings') => {
+      setProfileSubTabRequest(tab);
+      setActiveTab('profil');
+    },
+    [],
+  );
 
   const openSubscriptionTab = useCallback(() => {
     setProfileSubTabRequest('subscription');
@@ -553,10 +609,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         let preferredRole: UserRole = 'client';
         let pendingPhone = '';
         let pendingName = '';
+        let pendingRegion = '';
+        let pendingDepartment = '';
+        let pendingCommune = '';
+        let pendingQuartier = '';
+        let pendingCity = '';
         try {
           preferredRole = (localStorage.getItem('shopconnect_pending_role') as UserRole) || 'client';
           pendingPhone = localStorage.getItem('shopconnect_pending_phone') || '';
           pendingName = localStorage.getItem('shopconnect_pending_name') || '';
+          pendingRegion = localStorage.getItem('shopconnect_pending_region') || '';
+          pendingDepartment = localStorage.getItem('shopconnect_pending_department') || '';
+          pendingCommune = localStorage.getItem('shopconnect_pending_commune') || '';
+          pendingQuartier = localStorage.getItem('shopconnect_pending_quartier') || '';
+          pendingCity = localStorage.getItem('shopconnect_pending_city') || '';
         } catch {
           preferredRole = 'client';
         }
@@ -567,15 +633,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             : 'client';
         const resolvedName =
           clampStr(user.displayName || pendingName || user.email?.split('@')[0] || 'Utilisateur', 80) || 'Utilisateur';
+        const resolvedPhone = clampStr(user.phoneNumber || pendingPhone || '', 30);
+        const computedPhoneHash = resolvedPhone ? await hashPhoneSha256(resolvedPhone) : '';
+        const resolvedCity = clampStr(pendingCity || pendingCommune || pendingRegion || 'Dakar', 80);
+        const resolvedRegion = clampStr(pendingRegion || inferRegionFromCity(resolvedCity) || 'Dakar', 80);
         const newProfile: UserProfile = {
           uid: user.uid,
           displayName: resolvedName,
           email: clampStr(user.email || '', 120),
-          phone: clampStr(user.phoneNumber || pendingPhone || '', 30),
+          phone: resolvedPhone,
           role: safeRole,
           photoUrl: clampStr(user.photoURL || '', 300),
-          city: 'Dakar',
+          city: resolvedCity,
+          region: resolvedRegion,
+          department: clampStr(pendingDepartment || '', 80),
+          commune: clampStr(pendingCommune || resolvedCity, 80),
+          quartier: clampStr(pendingQuartier || '', 80),
           address: '',
+          ...(computedPhoneHash ? { phoneHash: computedPhoneHash } : {}),
+          accountStatus: 'active',
           themePreference: themeRef.current,
           blockedUserIds: [],
           likedProductIds: [],
@@ -590,6 +666,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem('shopconnect_pending_role');
           localStorage.removeItem('shopconnect_pending_phone');
           localStorage.removeItem('shopconnect_pending_name');
+          localStorage.removeItem('shopconnect_pending_region');
+          localStorage.removeItem('shopconnect_pending_department');
+          localStorage.removeItem('shopconnect_pending_commune');
+          localStorage.removeItem('shopconnect_pending_quartier');
+          localStorage.removeItem('shopconnect_pending_city');
         } catch {
           // ignore
         }
@@ -851,24 +932,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return unsubOwnShop;
   }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified]);
 
+  const isAccountActive =
+    userProfile?.accountStatus !== 'deactivated' && userProfile?.accountStatus !== 'deleted';
+  // Unification des comptes : tout utilisateur actif vérifié peut à la fois acheter ET vendre.
   const isMerchantOrAdmin = Boolean(
     isAdminFlag ||
-      userProfile?.role === 'merchant' ||
-      (myOwnShop && userProfile?.role !== 'client' && userProfile?.role !== 'courier'),
+      (firebaseUser && firebaseUser.emailVerified && isAccountActive),
   );
-  const canBuy = !firebaseUser || userProfile?.role === 'client';
+  const canBuy = !firebaseUser || isAccountActive;
 
+  // Par défaut, si l'utilisateur n'a pas encore choisi une autre ville manuellement,
+  // aligner le marché local sur sa ville/commune de profil.
   useEffect(() => {
-    if (firebaseUser && userProfile && userProfile.role !== 'client') {
-      setCartItems((prev) => (prev.length > 0 ? [] : prev));
-      setIsCartOpen(false);
+    if (!userProfile?.city) return;
+    try {
+      const explicit = localStorage.getItem('chopconnect_market_city_explicit');
+      if (!explicit) {
+        setSelectedMarketCityState(userProfile.city);
+      }
+    } catch {
+      // ignore
     }
-  }, [firebaseUser, userProfile]);
+  }, [userProfile?.city]);
 
-  // Sync authenticated merchant's own products only when user owns a shop or is merchant/admin
+  // Sync authenticated user's own products (unified accounts can publish & manage their own catalog)
   useEffect(() => {
     const uid = firebaseUser?.uid;
-    if (!authReady || !uid || !firebaseUser?.emailVerified || !isMerchantOrAdmin) {
+    if (!authReady || !uid || !firebaseUser?.emailVerified) {
       setMyOwnProducts([]);
       return;
     }
@@ -1349,11 +1439,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       phone: string;
       password: string;
       role: UserRole;
+      region?: string;
+      department?: string;
+      commune?: string;
+      quartier?: string;
+      city?: string;
     }) => {
       try {
         localStorage.setItem('shopconnect_pending_role', params.role);
         localStorage.setItem('shopconnect_pending_phone', clampStr(params.phone, 30));
         localStorage.setItem('shopconnect_pending_name', clampStr(params.displayName, 80));
+        if (params.region) localStorage.setItem('shopconnect_pending_region', clampStr(params.region, 80));
+        if (params.department) localStorage.setItem('shopconnect_pending_department', clampStr(params.department, 80));
+        if (params.commune) localStorage.setItem('shopconnect_pending_commune', clampStr(params.commune, 80));
+        if (params.quartier) localStorage.setItem('shopconnect_pending_quartier', clampStr(params.quartier, 80));
+        if (params.city) {
+          localStorage.setItem('shopconnect_pending_city', clampStr(params.city, 80));
+          setSelectedMarketCityState(clampStr(params.city, 80));
+        }
       } catch {
         // ignore
       }
@@ -1424,6 +1527,142 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [notifyToast]);
 
+  const deactivateAccount = useCallback(async () => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      notifyToast('Veuillez vous connecter et vérifier votre e-mail.', 'error');
+      return;
+    }
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', firebaseUser.uid), {
+        accountStatus: 'deactivated',
+        deactivatedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (myOwnShop && !DEMO_SHOP_IDS.has(myOwnShop.id)) {
+        batch.update(doc(db, 'shops', myOwnShop.id), {
+          isActive: false,
+          isOpen: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const p of myOwnProducts) {
+        if (p.ownerId === firebaseUser.uid && p.status === 'active') {
+          batch.update(doc(db, 'products', p.id), {
+            status: 'archived',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      setUserProfile((prev) => (prev ? { ...prev, accountStatus: 'deactivated' } : prev));
+      setCartItems([]);
+      notifyToast('Compte désactivé temporairement. Votre boutique et vos produits sont masqués jusqu’à réactivation.', 'info');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de désactiver votre compte.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+    }
+  }, [firebaseUser, myOwnShop, myOwnProducts, notifyToast]);
+
+  const reactivateAccount = useCallback(async () => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', firebaseUser.uid), {
+        accountStatus: 'active',
+        deactivatedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+      if (myOwnShop && !DEMO_SHOP_IDS.has(myOwnShop.id)) {
+        batch.update(doc(db, 'shops', myOwnShop.id), {
+          isActive: true,
+          isOpen: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const p of myOwnProducts) {
+        if (p.ownerId === firebaseUser.uid && p.status === 'archived') {
+          batch.update(doc(db, 'products', p.id), {
+            status: p.stock > 0 ? 'active' : 'out_of_stock',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      setUserProfile((prev) => (prev ? { ...prev, accountStatus: 'active', deactivatedAt: null } : prev));
+      notifyToast('Votre compte, votre boutique et vos produits sont à nouveau visibles !', 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de réactiver votre compte.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+    }
+  }, [firebaseUser, myOwnShop, myOwnProducts, notifyToast]);
+
+  const permanentlyDeleteAccount = useCallback(async () => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      notifyToast('Veuillez vous connecter et vérifier votre e-mail.', 'error');
+      return;
+    }
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', firebaseUser.uid), {
+        displayName: 'Compte supprimé',
+        email: '',
+        phone: '',
+        photoUrl: '',
+        city: '',
+        region: '',
+        department: '',
+        commune: '',
+        quartier: '',
+        address: '',
+        phoneHash: '',
+        accountStatus: 'deleted',
+        deactivatedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (myOwnShop && !DEMO_SHOP_IDS.has(myOwnShop.id)) {
+        batch.update(doc(db, 'shops', myOwnShop.id), {
+          isActive: false,
+          isOpen: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const p of myOwnProducts) {
+        if (p.ownerId === firebaseUser.uid && p.status !== 'archived') {
+          batch.update(doc(db, 'products', p.id), {
+            status: 'archived',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      clearContactMatchData();
+      setMatchedContactHashes(new Set());
+      setCartItems([]);
+      setIsCartOpen(false);
+      setActiveConversationId(null);
+
+      try {
+        await deleteUser(firebaseUser);
+        notifyToast('Votre compte a été définitivement supprimé.', 'info');
+      } catch (authErr) {
+        const code = (authErr as { code?: string })?.code;
+        await signOut(auth);
+        if (code === 'auth/requires-recent-login') {
+          notifyToast(
+            'Vos données et produits ont été supprimés/masqués. Reconnectez-vous brièvement si vous souhaitez supprimer aussi vos identifiants Firebase.',
+            'info',
+          );
+        } else {
+          notifyToast('Vos données publiques ont été supprimées et vous êtes déconnecté.', 'info');
+        }
+      }
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de supprimer définitivement le compte.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+    }
+  }, [firebaseUser, myOwnShop, myOwnProducts, notifyToast]);
+
   const updateUserProfile = useCallback(
     async (patch: Partial<UserProfile>) => {
       if (!firebaseUser) return;
@@ -1445,6 +1684,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const cleanPhone = clampStr(patch.phone, 30);
         allowedPatch.phone = cleanPhone;
         statePatch.phone = cleanPhone;
+        const phoneHash = cleanPhone ? await hashPhoneSha256(cleanPhone) : '';
+        allowedPatch.phoneHash = phoneHash;
+        statePatch.phoneHash = phoneHash;
       }
       if (
         isAdminFlag &&
@@ -1458,6 +1700,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const cleanCity = clampStr(patch.city, 80) || 'Dakar';
         allowedPatch.city = cleanCity;
         statePatch.city = cleanCity;
+      }
+      if (patch.region !== undefined) {
+        const cleanRegion = clampStr(patch.region, 80);
+        allowedPatch.region = cleanRegion;
+        statePatch.region = cleanRegion;
+      }
+      if (patch.department !== undefined) {
+        const cleanDept = clampStr(patch.department, 80);
+        allowedPatch.department = cleanDept;
+        statePatch.department = cleanDept;
+      }
+      if (patch.commune !== undefined) {
+        const cleanCommune = clampStr(patch.commune, 80);
+        allowedPatch.commune = cleanCommune;
+        statePatch.commune = cleanCommune;
+      }
+      if (patch.quartier !== undefined) {
+        const cleanQuartier = clampStr(patch.quartier, 80);
+        allowedPatch.quartier = cleanQuartier;
+        statePatch.quartier = cleanQuartier;
       }
       if (patch.address !== undefined) {
         const cleanAddress = clampStr(patch.address, 200);
@@ -1631,11 +1893,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const uploadMediaFile = useCallback(
-    async (file: File) => {
+    async (file: File, onProgress?: (percent: number) => void) => {
       const maxBytes = 16 * 1024 * 1024;
       if (file.size > maxBytes) {
         throw new Error('Fichier trop volumineux : la taille maximale autorisée est de 15 Mo.');
       }
+
+      const sendBackendXhr = (endpoint: string, formData: FormData, token: string | null) =>
+        new Promise<{ status: number; ok: boolean; contentType: string; responseText: string }>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', endpoint, true);
+          if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+          if (xhr.upload && onProgress) {
+            xhr.upload.onprogress = (ev) => {
+              if (ev.lengthComputable && ev.total > 0) {
+                const pct = Math.min(98, Math.max(1, Math.round((ev.loaded / ev.total) * 100)));
+                onProgress(pct);
+              }
+            };
+          }
+          xhr.onload = () => {
+            resolve({
+              status: xhr.status,
+              ok: xhr.status >= 200 && xhr.status < 300,
+              contentType: xhr.getResponseHeader('content-type') || '',
+              responseText: xhr.responseText || '',
+            });
+          };
+          xhr.onerror = () => reject(new TypeError('NETWORK_ERROR'));
+          xhr.send(formData);
+        });
 
       const isGithubPages =
         typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
@@ -1654,14 +1941,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         for (let idx = 0; idx < endpoints.length; idx += 1) {
           const endpoint = endpoints[idx];
           try {
+            onProgress?.(2);
             const formData = new FormData();
             formData.append('file', file);
-            const resp = await fetch(endpoint, {
-              method: 'POST',
-              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-              body: formData,
-            });
-            const contentType = resp.headers.get('content-type') || '';
+            const resp = await sendBackendXhr(endpoint, formData, token ?? null);
+            const contentType = resp.contentType;
             if (
               resp.status === 404 ||
               resp.status === 405 ||
@@ -1671,7 +1955,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               if (resp.status >= 502) sawNetworkFailure = true;
               continue;
             }
-            const rawText = await resp.text();
+            const rawText = resp.responseText;
             let data: {
               url?: string;
               mediaType?: 'image' | 'video' | 'voice';
@@ -1690,6 +1974,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             if (!resp.ok || !data.url || !data.mediaType) {
               throw new Error(data.error || 'Échec du téléversement média');
             }
+            onProgress?.(100);
             if (data.provider && data.provider !== 'local') {
               saveCloudFileRecord(firebaseUser?.uid, {
                 name: data.name || `${Date.now()}_${file.name}`,
@@ -1717,7 +2002,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (sawNetworkFailure && !isGithubPages) {
           try {
-            const cloudResult = await uploadToFreeCloudStorage(file, firebaseUser?.uid);
+            const cloudResult = await uploadToFreeCloudStorage(file, firebaseUser?.uid, onProgress);
             saveCloudFileRecord(firebaseUser?.uid, {
               name: cloudResult.name,
               url: cloudResult.url,
@@ -1735,7 +2020,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const cloudResult = await uploadToFreeCloudStorage(file, firebaseUser?.uid);
+      const cloudResult = await uploadToFreeCloudStorage(file, firebaseUser?.uid, onProgress);
       saveCloudFileRecord(firebaseUser?.uid, {
         name: cloudResult.name,
         url: cloudResult.url,
@@ -1751,8 +2036,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addToCart = useCallback(
     (product: Product, qty = 1) => {
-      if (firebaseUser && userProfile?.role !== 'client') {
-        notifyToast('Les achats et le panier sont réservés aux comptes Client.', 'error');
+      if (firebaseUser && !isAccountActive) {
+        notifyToast('Votre compte est désactivé. Réactivez-le dans Profil → Paramètres pour acheter.', 'error');
+        return;
+      }
+      if (firebaseUser && product.ownerId === firebaseUser.uid) {
+        notifyToast('Vous ne pouvez pas acheter vos propres produits.', 'info');
+        return;
+      }
+      const targetShop = shops.find((s) => s.id === product.shopId);
+      if (targetShop && targetShop.isOpen === false) {
+        notifyToast(
+          `Boutique fermée : ${targetShop.name} ne prend actuellement pas de commandes.`,
+          'error',
+        );
         return;
       }
       if (product.stock <= 0) {
@@ -1772,7 +2069,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       notifyToast(`${product.title} ajouté au panier`, 'success');
     },
-    [firebaseUser, userProfile?.role, notifyToast],
+    [firebaseUser, isAccountActive, shops, notifyToast],
   );
 
   const updateCartQty = useCallback((productId: string, qty: number) => {
@@ -2157,6 +2454,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearCart,
     selectedShopView,
     setSelectedShopView,
+    selectedMarketCity,
+    setSelectedMarketCity,
+    matchedContactHashes,
+    refreshMatchedContactHashes,
     activeConversationId,
     setActiveConversationId,
     openChatWithMerchant,
@@ -2169,6 +2470,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     resendEmailVerification,
     reloadUserVerification,
     logout,
+    deactivateAccount,
+    reactivateAccount,
+    permanentlyDeleteAccount,
     updateUserProfile,
     uploadMediaFile,
     storedFiles,
@@ -2185,6 +2489,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     profileSubTabRequest,
     clearProfileSubTabRequest,
     openSubscriptionTab,
+    openProfileSubTab,
     isSocketConnected,
     onlineUserIds,
     sendSignal,

@@ -30,6 +30,231 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  /* Global icon style: bold, crisp, rounded-corner geometric outline matching reference */
+  svg.lucide {
+    stroke-width: 2.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+}
+
+/* Liquid Glass circular icon buttons & floating frosted capsule pills */
+.glass-icon-btn {
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.56);
+  color: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -0.5px 0 rgba(15, 23, 42, 0.06),
+    0 6px 20px rgba(15, 23, 42, 0.07);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.glass-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.76);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.18);
+}
+
+.glass-icon-btn:active {
+  transform: scale(0.92);
+}
+
+:is(.dark .glass-icon-btn) {
+  background: rgba(38, 40, 44, 0.48);
+  color: rgba(255, 255, 255, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08),
+    0 8px 24px rgba(0, 0, 0, 0.36);
+}
+
+:is(.dark .glass-icon-btn:hover) {
+  background: rgba(58, 60, 66, 0.60);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.30);
+}
+
+.glass-icon-btn-active {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 6px 18px rgba(16, 185, 129, 0.16);
+}
+
+:is(.dark .glass-icon-btn-active) {
+  background: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 8px 24px rgba(0, 0, 0, 0.40);
+}
+
+/* Always-dark smoky Liquid Glass circle for media/video/photo overlays */
+.glass-icon-btn-dark {
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(34, 36, 40, 0.46);
+  color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08),
+    0 8px 24px rgba(0, 0, 0, 0.36);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.glass-icon-btn-dark:hover {
+  background: rgba(56, 58, 64, 0.62);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.glass-icon-btn-dark:active {
+  transform: scale(0.92);
+}
+
+/* Segmented capsule bar (matching central Notes | Tâches pill) */
+.glass-pill {
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -0.5px 0 rgba(15, 23, 42, 0.06),
+    0 8px 24px rgba(15, 23, 42, 0.07);
+}
+
+:is(.dark .glass-pill) {
+  background: rgba(38, 40, 44, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.07),
+    0 10px 28px rgba(0, 0, 0, 0.40);
+}
+
+.glass-pill-item {
+  border-radius: 9999px;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.glass-pill-active {
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.09);
+  color: #0f172a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+:is(.dark .glass-pill-active) {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.glass-pill-dark {
+  border-radius: 9999px;
+  background: rgba(34, 36, 40, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 10px 28px rgba(0, 0, 0, 0.38);
+}
+
+.glass-pill-active-dark {
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 2px 10px rgba(0, 0, 0, 0.26);
+}
+
+/* Liquid Glass capsule search input matching the Rechercher reference screenshot */
+.glass-input {
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.56);
+  color: #0f172a;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    inset 0 -0.5px 0 rgba(15, 23, 42, 0.05),
+    0 4px 16px rgba(15, 23, 42, 0.05);
+  transition: background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.glass-input::placeholder {
+  color: rgba(51, 65, 85, 0.72);
+}
+
+.glass-input:focus {
+  outline: none;
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(16, 185, 129, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+:is(.dark .glass-input) {
+  background: rgba(38, 40, 44, 0.48);
+  color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.07),
+    0 6px 20px rgba(0, 0, 0, 0.34);
+}
+
+:is(.dark .glass-input::placeholder) {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+:is(.dark .glass-input:focus) {
+  background: rgba(54, 56, 62, 0.62);
+  border-color: rgba(255, 255, 255, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 0 0 3px rgba(255, 255, 255, 0.12);
 }
 
 .tabular-nums {

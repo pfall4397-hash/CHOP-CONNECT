@@ -52,6 +52,7 @@ import {
 } from '../utils/format';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
 import { TikTokVideoFeed } from './TikTokVideoFeed';
+import { productMatchesCity, rankProductsForFeed } from '../utils/feedAlgorithm';
 
 const LOCAL_COMMENTS_KEY = 'shopconnect_local_comments';
 
@@ -387,6 +388,9 @@ export function HomeFeedView() {
     canBuy,
     setIsAuthModalOpen,
     notifyToast,
+    selectedMarketCity,
+    setSelectedMarketCity,
+    matchedContactHashes,
   } = useApp();
 
   const [filterMode, setFilterMode] = useState<'all' | 'videos' | string>('all');
@@ -431,18 +435,44 @@ export function HomeFeedView() {
   };
 
   const filteredProducts = useMemo(() => {
-    let list = products.filter((p) => p.status !== 'archived');
+    let list = products.filter((p) => {
+      if (p.status === 'archived') return false;
+      const shop = shops.find((s) => s.id === p.shopId);
+      if (shop && shop.isActive === false) return false;
+      return true;
+    });
+    if (selectedMarketCity && selectedMarketCity !== 'all') {
+      list = list.filter((p) => productMatchesCity(p, shops.find((s) => s.id === p.shopId), selectedMarketCity));
+    }
     if (filterMode === 'videos') {
       list = list.filter((p) => p.mediaType === 'video');
     } else if (filterMode !== 'all') {
       list = list.filter((p) => p.category === filterMode);
     }
-    return list;
-  }, [products, filterMode]);
+    const shopsById = new Map(shops.map((s) => [s.id, s]));
+    return rankProductsForFeed(list, shopsById, {
+      userCity: selectedMarketCity && selectedMarketCity !== 'all' ? selectedMarketCity : userProfile?.city,
+      userRegion: userProfile?.region,
+      userCommune: userProfile?.commune,
+      userQuartier: userProfile?.quartier,
+      selectedCity: selectedMarketCity,
+      followedShopIds,
+      matchedContactHashes,
+    }).map((ranked) => ranked.product);
+  }, [products, shops, filterMode, selectedMarketCity, userProfile?.city, userProfile?.region, userProfile?.commune, userProfile?.quartier, followedShopIds, matchedContactHashes]);
 
   const handleBuyNow = (product: Product) => {
+    const matchedShop = shops.find((s) => s.id === product.shopId);
     if (!canBuy) {
-      notifyToast('Les achats sont réservés aux comptes Client.', 'error');
+      notifyToast('Connectez-vous avec un compte actif pour acheter.', 'error');
+      return;
+    }
+    if (firebaseUser && product.ownerId === firebaseUser.uid) {
+      notifyToast('Vous ne pouvez pas acheter vos propres produits.', 'info');
+      return;
+    }
+    if (matchedShop && matchedShop.isOpen === false) {
+      notifyToast('Boutique fermée : ce commerçant ne prend actuellement pas de commandes.', 'info');
       return;
     }
     if (product.stock <= 0) {
@@ -511,19 +541,19 @@ export function HomeFeedView() {
   return (
     <div className="space-y-6 sm:space-y-8">
       {/* Compact Storefront Hero Anchor */}
-      <section className="relative w-full min-w-0 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-white">
+      <section className="relative -mx-3 sm:-mx-5 lg:-mx-6 -mt-4 sm:-mt-6 w-[calc(100%+1.5rem)] sm:w-[calc(100%+2.5rem)] lg:w-[calc(100%+3rem)] min-w-0 overflow-hidden border-b border-slate-200 dark:border-slate-800 bg-slate-900 text-white">
         <img
           src={HERO_BANNER_IMAGE}
           alt="Boutiques et créateurs du Sénégal sur SHOP CONNECT"
           className="absolute inset-0 w-full h-full object-cover opacity-55"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/70 to-slate-950/35" />
-        <div className="relative w-full min-w-0 p-4 sm:p-6 md:p-7 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl min-w-0">
+        <div className="relative w-full min-w-0 px-4 sm:px-6 lg:px-8 py-5 sm:py-7 md:py-9 flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-1.5 max-w-3xl min-w-0">
             <h1 className="font-display text-xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight leading-tight break-words">
               Le commerce sénégalais en direct
             </h1>
-            <p className="text-xs sm:text-sm text-slate-200 max-w-xl break-words">
+            <p className="text-xs sm:text-sm text-slate-200 max-w-2xl break-words">
               {shops.length} boutiques · Wave Business &amp; Paiement à la livraison
             </p>
           </div>
@@ -550,57 +580,74 @@ export function HomeFeedView() {
       </section>
 
       {/* Interactive Filter Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        <button
-          type="button"
-          onClick={() => setFilterMode('all')}
-          className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-            filterMode === 'all'
-              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          Pour vous
-        </button>
-        <button
-          type="button"
-          onClick={() => setVideoFeedOpen(true)}
-          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors bg-emerald-600 hover:bg-emerald-700 text-white"
-        >
-          <Play className="w-3.5 h-3.5 fill-current" />
-          Vidéos
-        </button>
-        {PRODUCT_CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => setFilterMode(cat)}
-            className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              filterMode === cat
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {cat}
-          </button>
-        ))}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          <div className="glass-pill inline-flex items-center gap-1 p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFilterMode('all')}
+              className={`glass-pill-item min-h-[34px] px-3.5 text-xs whitespace-nowrap shrink-0 ${
+                filterMode === 'all'
+                  ? 'glass-pill-active font-bold'
+                  : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Pour vous
+            </button>
+            <button
+              type="button"
+              onClick={() => setVideoFeedOpen(true)}
+              className="glass-pill-item min-h-[34px] inline-flex items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap shrink-0 bg-emerald-600 hover:bg-emerald-500 text-white border border-white/20"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              Vidéos
+            </button>
+            {PRODUCT_CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setFilterMode(cat)}
+                className={`glass-pill-item min-h-[34px] px-3.5 text-xs whitespace-nowrap shrink-0 ${
+                  filterMode === cat
+                    ? 'glass-pill-active font-bold'
+                    : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Main Responsive Feed */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5 lg:gap-6 items-stretch">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 sm:gap-5 lg:gap-6 items-stretch">
         {filteredProducts.length === 0 ? (
           <div className="col-span-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 sm:p-10 text-center space-y-3">
             <Sparkles className="w-8 h-8 text-slate-400 mx-auto" />
             <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-              Aucune publication dans cette catégorie pour l’instant.
+              {selectedMarketCity !== 'all'
+                ? `Aucune publication trouvée à ${selectedMarketCity} dans cette catégorie.`
+                : 'Aucune publication dans cette catégorie pour l’instant.'}
             </p>
-            <button
-              type="button"
-              onClick={() => setFilterMode('all')}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-            >
-              Voir tout le fil
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {selectedMarketCity !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMarketCity('all')}
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
+                >
+                  Explorer tout le Sénégal
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFilterMode('all')}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+              >
+                Voir tout le fil
+              </button>
+            </div>
           </div>
         ) : (
           filteredProducts.map((product) => {
@@ -637,6 +684,8 @@ export function HomeFeedView() {
               nowMs,
             );
 
+            const isShopClosed = resolvedShop.isOpen === false;
+            const isOwnProduct = Boolean(firebaseUser && product.ownerId === firebaseUser.uid);
             const useImageOverlay = true;
 
             return (
@@ -675,22 +724,27 @@ export function HomeFeedView() {
                           <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-emerald-400 drop-shadow-sm" />
                         )}
                       </div>
-                      <div className="text-[11px] sm:text-xs flex items-center gap-1.5 truncate text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
-                        <span className="truncate">{resolvedShop.city || 'Dakar'}</span>
+                    <div className="text-[11px] sm:text-xs flex items-center gap-1.5 truncate text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                        <span className="truncate">{resolvedShop.quartier ? `${resolvedShop.quartier}, ` : ''}{resolvedShop.city || 'Dakar'}</span>
                         <span aria-hidden="true">·</span>
                         <span className="truncate">{product.category}</span>
                       </div>
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-1 shrink-0 pointer-events-auto">
+                  <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
+                    {isShopClosed && (
+                      <span className="px-2.5 py-1 rounded-full bg-rose-600/90 text-white text-[10px] font-bold uppercase tracking-wide whitespace-nowrap border border-white/20">
+                        Fermée
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => toggleFollowShop(resolvedShop)}
-                      className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+                      className={`h-9 inline-flex items-center gap-1.5 px-3 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
                         isFollowed
-                          ? 'bg-emerald-600/85 text-white border border-emerald-400/50 backdrop-blur-sm'
-                          : 'bg-black/35 hover:bg-black/55 text-white border border-white/25 backdrop-blur-sm'
+                          ? 'bg-emerald-600/85 text-white border border-white/30 backdrop-blur-xl shadow-md'
+                          : 'glass-icon-btn-dark'
                       }`}
                     >
                       {isFollowed ? <UserCheck className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
@@ -701,7 +755,7 @@ export function HomeFeedView() {
                       onClick={() => handleReportProduct(product)}
                       title="Signaler ce produit"
                       aria-label="Signaler"
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-white/90 hover:text-rose-300 hover:bg-black/30 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]"
+                      className="glass-icon-btn-dark h-9 w-9 hover:text-rose-300"
                     >
                       <Flag className="w-4 h-4" />
                     </button>
@@ -719,7 +773,7 @@ export function HomeFeedView() {
                     audioUrl={product.audioUrl}
                     priceLabel={formatXOF(product.price)}
                     overlayLayout={useImageOverlay}
-                    onBuyNow={canBuy && product.stock > 0 ? () => handleBuyNow(product) : undefined}
+                    onBuyNow={canBuy && !isShopClosed && !isOwnProduct && product.stock > 0 ? () => handleBuyNow(product) : undefined}
                   />
                 </div>
 
@@ -748,28 +802,24 @@ export function HomeFeedView() {
                       <div className="flex items-center gap-1.5 text-[11px] pt-0.5 text-white/85 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_8px_rgba(0,0,0,0.75)]">
                         <Clock className="w-3.5 h-3.5 shrink-0 text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
                         <time dateTime={publishedMeta.iso} title={publishedMeta.fullTitle} className="truncate tabular-nums">
-                          Publié {publishedMeta.relativeLabel} · {publishedMeta.timeLabel}
+                          Publié {publishedMeta.relativeLabel}
                         </time>
                       </div>
                     )}
                   </div>
 
                   <div className="space-y-2.5 pt-2.5 border-t border-white/25 pointer-events-auto">
-                    {/* Minimalist Social Utility Bar */}
+                    {/* Minimalist Liquid Glass Social Bar */}
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => toggleLikeProduct(product)}
                           aria-label={isLiked ? 'Retirer le J’aime' : 'Aimer'}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
-                            useImageOverlay
-                              ? isLiked
-                                ? 'text-rose-400 bg-rose-500/20'
-                                : 'text-white/95 hover:bg-white/15 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]'
-                              : isLiked
-                                ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60'
-                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          className={`h-9 px-3 inline-flex items-center gap-1.5 text-xs font-semibold transition-all ${
+                            isLiked
+                              ? 'rounded-full bg-rose-600/85 text-white border border-white/30 backdrop-blur-xl shadow-md'
+                              : 'glass-icon-btn-dark'
                           }`}
                         >
                           <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
@@ -783,14 +833,10 @@ export function HomeFeedView() {
                           }
                           aria-expanded={openCommentsId === product.id}
                           aria-label="Afficher les avis"
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
-                            useImageOverlay
-                              ? openCommentsId === product.id
-                                ? 'text-emerald-300 bg-emerald-500/25'
-                                : 'text-white/95 hover:bg-white/15 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]'
-                              : openCommentsId === product.id
-                                ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50'
-                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          className={`h-9 px-3 inline-flex items-center gap-1.5 text-xs font-semibold transition-all ${
+                            openCommentsId === product.id
+                              ? 'rounded-full bg-emerald-600/85 text-white border border-white/30 backdrop-blur-xl shadow-md'
+                              : 'glass-icon-btn-dark'
                           }`}
                         >
                           <MessageCircle className="w-4 h-4" />
@@ -803,11 +849,7 @@ export function HomeFeedView() {
                         type="button"
                         onClick={() => handleShare(product)}
                         aria-label="Partager ce produit"
-                        className={`min-h-[34px] px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
-                          useImageOverlay
-                            ? 'text-white/95 hover:bg-white/15 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
+                        className="glass-icon-btn-dark h-9 px-3 gap-1.5 text-xs font-semibold"
                       >
                         <Share2 className="w-4 h-4" />
                         <span>Partager</span>
@@ -815,25 +857,32 @@ export function HomeFeedView() {
                     </div>
 
                     {/* Unified Commerce Action Row */}
+                    {isShopClosed && (
+                      <p className="text-[11px] font-semibold text-amber-200 bg-amber-950/75 border border-amber-500/40 rounded-lg px-2.5 py-1.5 backdrop-blur-sm">
+                        Boutique fermée : ce commerçant ne prend actuellement pas de commandes.
+                      </p>
+                    )}
                     <div className="flex items-center gap-2">
-                      {canBuy && (
+                      {canBuy && !isOwnProduct && (
                         <>
                           <button
                             type="button"
                             onClick={() => handleBuyNow(product)}
-                            disabled={product.stock <= 0}
-                            className="flex-1 min-h-[42px] px-4 py-2 rounded-xl text-white text-xs sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 whitespace-nowrap bg-emerald-500 hover:bg-emerald-400 shadow-md shadow-black/25"
+                            disabled={product.stock <= 0 || isShopClosed}
+                            className="flex-1 min-h-[42px] px-4 py-2 rounded-full text-white text-xs sm:text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 whitespace-nowrap bg-emerald-500 hover:bg-emerald-400 border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_18px_rgba(0,0,0,0.28)]"
                           >
                             <ShoppingBag className="w-4 h-4 shrink-0" />
-                            <span>{product.stock > 0 ? 'Acheter' : 'Épuisé'}</span>
+                            <span>
+                              {isShopClosed ? 'Boutique fermée' : product.stock > 0 ? 'Acheter' : 'Épuisé'}
+                            </span>
                           </button>
                           <button
                             type="button"
                             onClick={() => addToCart(product, 1)}
-                            disabled={product.stock <= 0}
+                            disabled={product.stock <= 0 || isShopClosed}
                             aria-label="Ajouter au panier"
-                            title="Ajouter au panier"
-                            className="min-h-[42px] px-3.5 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-50 transition-colors bg-black/30 hover:bg-black/45 backdrop-blur-[2px] border border-white/30 text-white"
+                            title={isShopClosed ? 'Boutique fermée' : 'Ajouter au panier'}
+                            className="glass-icon-btn-dark h-[42px] px-3.5 gap-1.5 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                           >
                             <ShoppingCart className="w-4 h-4 shrink-0" />
                             <span>Panier</span>
@@ -845,8 +894,8 @@ export function HomeFeedView() {
                         onClick={() => openChatWithMerchant(resolvedShop, product)}
                         aria-label={`Discuter avec ${product.shopName}`}
                         title="Discuter avec le vendeur"
-                        className={`min-h-[42px] rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors bg-black/30 hover:bg-black/45 backdrop-blur-[2px] border border-white/30 text-white ${
-                          canBuy ? 'min-w-[42px] px-2.5 shrink-0' : 'flex-1 px-4'
+                        className={`glass-icon-btn-dark h-[42px] gap-1.5 text-xs font-semibold ${
+                          canBuy ? 'w-[42px] shrink-0' : 'flex-1 px-4'
                         }`}
                       >
                         <MessageSquare className="w-4 h-4 shrink-0" />

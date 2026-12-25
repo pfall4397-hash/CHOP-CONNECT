@@ -22,7 +22,6 @@ import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { ShopStorefrontModal } from './components/ShopStorefrontModal';
 import { OrderQrVerifyModal } from './components/OrderQrVerifyModal';
 import type { MainTab } from './types/shopconnect';
-import { resolveMediaUrl } from './utils/format';
 
 const NAV_TABS: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'accueil', label: 'Accueil', icon: Home },
@@ -43,7 +42,6 @@ function MainShell() {
     theme,
     toggleTheme,
     firebaseUser,
-    userProfile,
     canPublish,
     canBuy,
     setIsAuthModalOpen,
@@ -60,17 +58,10 @@ function MainShell() {
 
   const totalCartQty = cartItems.reduce((s, item) => s + item.quantity, 0);
   const unreadNotifs = notifications.filter((n) => !n.read).length;
-  const accountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
-  const accountName = userProfile?.displayName || firebaseUser?.displayName || 'Mon compte';
 
   const [mobileNavVisible, setMobileNavVisible] = useState(true);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const [qrOrderId, setQrOrderId] = useState<string | null>(null);
   const lastScrollYRef = useRef(0);
-
-  useEffect(() => {
-    setAvatarFailed(false);
-  }, [accountPhotoUrl]);
 
   useEffect(() => {
     setMobileNavVisible(true);
@@ -127,8 +118,8 @@ function MainShell() {
   return (
     <div className="min-h-screen flex flex-col overflow-x-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
+      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/75 dark:bg-slate-950/68 backdrop-blur-xl border-b border-slate-200/70 dark:border-white/10">
+        <div className="w-full h-full px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
@@ -138,8 +129,11 @@ function MainShell() {
             SHOP CONNECT
           </button>
 
-          {/* Zone 2: 5 Single-Line Navigation Links (Desktop) */}
-          <nav className="hidden md:flex items-center gap-6 lg:gap-7" aria-label="Navigation principale">
+          {/* Zone 2: Single-Line Navigation Links inside Liquid Glass Capsule (Desktop) */}
+          <nav
+            className="hidden md:flex items-center gap-0.5 p-1 glass-pill"
+            aria-label="Navigation principale"
+          >
             {visibleNavTabs.map((tab) => {
               const active = activeTab === tab.id;
               return (
@@ -147,15 +141,15 @@ function MainShell() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`glass-pill-item px-4 py-1.5 text-sm whitespace-nowrap shrink-0 ${
                     active
-                      ? 'text-emerald-600 dark:text-emerald-400 font-semibold after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-emerald-600 dark:after:bg-emerald-400 after:rounded-full'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'glass-pill-active font-bold'
+                      : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   {tab.label}
                   {tab.id === 'profil' && unreadNotifs > 0 && (
-                    <span className="ml-1 text-xs font-mono-num text-emerald-600 dark:text-emerald-400">
+                    <span className="ml-1.5 text-xs font-mono-num text-emerald-600 dark:text-emerald-300">
                       ({unreadNotifs})
                     </span>
                   )}
@@ -164,15 +158,16 @@ function MainShell() {
             })}
           </nav>
 
-          {/* Zone 3: Primary Action Cluster (Theme + Cart + Search on mobile + Auth) */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Zone 3: Primary Action Cluster (Circular/Capsule Liquid Glass buttons) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-              className="h-9 w-9 sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              title={theme === 'dark' ? 'Mode clair' : 'Mode sombre'}
+              className="glass-icon-btn h-9 w-9 sm:h-10 sm:w-10"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {theme === 'dark' ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
             </button>
 
             {canBuy && (
@@ -180,9 +175,9 @@ function MainShell() {
                 type="button"
                 onClick={() => setIsCartOpen(true)}
                 aria-label="Ouvrir le panier"
-                className="h-9 sm:min-h-[40px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="glass-icon-btn h-9 sm:h-10 px-3 text-xs font-bold gap-1.5 whitespace-nowrap"
               >
-                <ShoppingBag className="w-4 h-4 text-emerald-600" />
+                <ShoppingBag className="w-[17px] h-[17px]" />
                 <span className="font-mono-num">{totalCartQty}</span>
               </button>
             )}
@@ -192,44 +187,18 @@ function MainShell() {
               onClick={() => setActiveTab('recherche')}
               aria-label="Rechercher"
               title="Rechercher"
-              className={`md:hidden h-9 w-9 flex items-center justify-center rounded-xl transition-colors shrink-0 ${
-                activeTab === 'recherche'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              className={`md:hidden glass-icon-btn h-9 w-9 ${
+                activeTab === 'recherche' ? 'glass-icon-btn-active' : ''
               }`}
             >
               <Search className="w-[18px] h-[18px]" />
             </button>
 
-            {firebaseUser ? (
-              <button
-                type="button"
-                onClick={() => setActiveTab('profil')}
-                aria-label="Accéder à mon profil"
-                className="h-9 sm:h-10 pl-1.5 pr-1.5 sm:pr-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2 transition-colors shrink-0 max-w-[160px]"
-              >
-                {accountPhotoUrl && !avatarFailed ? (
-                  <img
-                    src={resolveMediaUrl(accountPhotoUrl)}
-                    alt={accountName}
-                    referrerPolicy="no-referrer"
-                    onError={() => setAvatarFailed(true)}
-                    className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-                    {accountName.slice(0, 2).toUpperCase()}
-                  </span>
-                )}
-                <span className="hidden sm:inline text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                  {accountName.split(' ')[0]}
-                </span>
-              </button>
-            ) : (
+            {!firebaseUser && (
               <button
                 type="button"
                 onClick={() => setIsAuthModalOpen(true)}
-                className="h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                className="h-9 sm:h-10 px-3.5 sm:px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border border-white/25 text-xs font-bold whitespace-nowrap shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_18px_rgba(16,185,129,0.28)] transition-all active:scale-95"
               >
                 Connexion
               </button>
@@ -239,7 +208,7 @@ function MainShell() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full min-w-0 overflow-x-clip mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-10">
+      <main className="flex-1 w-full min-w-0 overflow-x-clip px-3 sm:px-5 lg:px-6 py-4 sm:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:pb-10">
         {activeTab === 'accueil' && <HomeFeedView />}
         {activeTab === 'recherche' && <SearchView />}
         {activeTab === 'publier' && <PublishView />}
@@ -249,41 +218,72 @@ function MainShell() {
 
       {/* Quiet Desktop Footer */}
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800 py-4 px-6 text-xs text-slate-500 dark:text-slate-400">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+        <div className="w-full flex items-center justify-between gap-4">
           <span>© {new Date().getFullYear()} SHOP CONNECT</span>
           <span>Wave Business · Paiement à la livraison</span>
         </div>
       </footer>
 
-      {/* Mobile Fixed 4-Tab Thumb Bar (YouTube-style auto-hide on scroll) */}
+      {/* Mobile Floating Liquid Glass Navigation */}
       <nav
         aria-label="Navigation mobile"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-16 pt-1 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid ${visibleMobileNavTabs.length === 3 ? 'grid-cols-3' : 'grid-cols-4'} items-center transition-transform duration-300 ease-out will-change-transform ${
-          mobileNavVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-[calc(0.65rem+env(safe-area-inset-bottom,0px))] pt-2 pointer-events-none flex items-center justify-center gap-2.5 transition-transform duration-300 ease-out will-change-transform ${
+          mobileNavVisible ? 'translate-y-0' : 'translate-y-[140%]'
         }`}
       >
-        {visibleMobileNavTabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-90 ${
-                active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <div className={`relative transition-transform duration-200 ${active ? '-translate-y-0.5' : 'translate-y-0'}`}>
-                <Icon className="w-5 h-5" />
-                {tab.id === 'profil' && unreadNotifs > 0 && (
-                  <span className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-emerald-600" />
-                )}
-              </div>
-              <span className="text-[10px] font-medium tracking-tight">{tab.label}</span>
-            </button>
-          );
-        })}
+        {/* Center floating Liquid Glass capsule bar */}
+        <div className="pointer-events-auto glass-pill flex-1 max-w-[260px] p-1 flex items-center justify-between gap-0.5">
+          {visibleMobileNavTabs
+            .filter((tab) => tab.id !== 'publier')
+            .map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative glass-pill-item flex-1 min-h-[40px] px-2 flex items-center justify-center gap-1 text-[12px] whitespace-nowrap ${
+                    active
+                      ? 'glass-pill-active font-bold'
+                      : 'font-medium text-slate-700 dark:text-slate-100/85'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.id === 'profil' && unreadNotifs > 0 && (
+                    <span className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  )}
+                </button>
+              );
+            })}
+        </div>
+
+        {/* Right floating circular glass icon button (Publier or Panier) */}
+        {showPublishNav ? (
+          <button
+            type="button"
+            onClick={() => setActiveTab('publier')}
+            aria-label="Publier"
+            className={`pointer-events-auto glass-icon-btn h-12 w-12 ${
+              activeTab === 'publier' ? 'glass-icon-btn-active' : ''
+            }`}
+          >
+            <PlusSquare className="w-[21px] h-[21px]" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => (canBuy ? setIsCartOpen(true) : setActiveTab('profil'))}
+            aria-label={canBuy ? 'Ouvrir le panier' : 'Profil'}
+            className="pointer-events-auto glass-icon-btn relative h-12 w-12"
+          >
+            {canBuy ? <ShoppingBag className="w-[20px] h-[20px]" /> : <User className="w-[20px] h-[20px]" />}
+            {canBuy && totalCartQty > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold font-mono-num flex items-center justify-center border border-white/40">
+                {totalCartQty}
+              </span>
+            )}
+          </button>
+        )}
       </nav>
 
       {/* Modals & Drawers */}
@@ -301,20 +301,25 @@ function MainShell() {
       />
 
       {/* Toast Stack */}
-      <div className="fixed bottom-20 md:bottom-6 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 sm:max-w-sm pointer-events-none">
+      <div className="fixed bottom-24 md:bottom-6 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 sm:max-w-sm pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl shadow-lg border text-xs font-medium ${
+            className={`pointer-events-auto flex items-center justify-between gap-3 px-4 py-2.5 rounded-full shadow-lg border text-xs font-medium backdrop-blur-xl ${
               t.tone === 'error'
-                ? 'bg-rose-600 text-white border-rose-700'
+                ? 'bg-rose-600/90 text-white border-white/25'
                 : t.tone === 'success'
-                  ? 'bg-emerald-700 text-white border-emerald-800'
-                  : 'bg-slate-900 text-white border-slate-800'
+                  ? 'bg-emerald-700/90 text-white border-white/25'
+                  : 'bg-slate-900/85 text-white border-white/20'
             }`}
           >
             <span className="min-w-0 break-words">{t.title}</span>
-            <button type="button" onClick={() => dismissToast(t.id)} aria-label="Fermer la notification" className="shrink-0">
+            <button
+              type="button"
+              onClick={() => dismissToast(t.id)}
+              aria-label="Fermer la notification"
+              className="shrink-0 w-7 h-7 rounded-full inline-flex items-center justify-center bg-white/15 hover:bg-white/25 border border-white/20 transition-colors"
+            >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
