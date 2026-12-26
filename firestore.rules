@@ -473,6 +473,66 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidService(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'title', 'category',
+          'description', 'phone', 'city', 'posterUrls', 'isActive',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'title', 'category',
+          'description', 'phone', 'city', 'quartier', 'posterUrls',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.category in ['Maçonnerie', 'Plomberie', 'Installation Canal+', 'Ménage', 'Électricité', 'Autre']
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1200
+        && data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 30
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('quartier' in data) || (data.quartier is string && data.quartier.size() <= 80))
+        && data.posterUrls is list
+        && data.posterUrls.size() <= 3
+        && (data.posterUrls.size() < 1 || (data.posterUrls[0] is string && data.posterUrls[0].size() >= 1 && data.posterUrls[0].size() <= 300))
+        && (data.posterUrls.size() < 2 || (data.posterUrls[1] is string && data.posterUrls[1].size() >= 1 && data.posterUrls[1].size() <= 300))
+        && (data.posterUrls.size() < 3 || (data.posterUrls[2] is string && data.posterUrls[2].size() >= 1 && data.posterUrls[2].size() <= 300))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGrandeBoutique(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'description', 'city',
+          'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'category', 'description', 'logoUrl', 'bannerUrl',
+          'websiteUrl', 'phone', 'city', 'address', 'openingHours',
+          'isActive', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.category in [
+          'Supermarché', 'Restauration rapide', 'Mode & Retail',
+          'Électronique & Télécom', 'Pharmacie & Santé', 'Services & Banque', 'Autre'
+        ]
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1200
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 300))
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 300))
+        && (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 300))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('address' in data) || (data.address is string && data.address.size() <= 200))
+        && (!('openingHours' in data) || (data.openingHours is string && data.openingHours.size() <= 100))
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
 
     // Admins Registry
@@ -1205,6 +1265,54 @@ service cloud.firestore {
         && incoming().adminId == request.auth.uid
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Services (SVC) — Max 3 posters per listing + description
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && (existing().isActive == true || (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin())));
+      allow list: if existing().isActive == true || (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin()));
+      allow create: if isSignedIn()
+        && isActiveAccount()
+        && isValidId(serviceId)
+        && isValidService(incoming())
+        && incoming().id == serviceId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isActiveAccount()
+        && isValidId(serviceId)
+        && (isOwner(existing().ownerId) || isAdmin())
+        && isValidService(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn()
+        && isActiveAccount()
+        && isValidId(serviceId)
+        && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Grandes Boutiques au Sénégal (LGB) — STRICTLY Admin-only writes
+    match /grandesBoutiques/{storeId} {
+      allow get: if isValidId(storeId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(storeId)
+        && isValidGrandeBoutique(incoming())
+        && incoming().id == storeId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(storeId)
+        && isValidGrandeBoutique(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(storeId);
     }
   }
 }

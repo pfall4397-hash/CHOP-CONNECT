@@ -353,3 +353,74 @@ export interface MerchantSubscriptionSummary {
   waveConfigured: boolean;
 }
 
+export type ServiceCategory =
+  | 'Maçonnerie'
+  | 'Plomberie'
+  | 'Installation Canal+'
+  | 'Ménage'
+  | 'Électricité'
+  | 'Autre';
+
+export const SERVICE_CATEGORIES: ServiceCategory[] = [
+  'Maçonnerie',
+  'Plomberie',
+  'Installation Canal+',
+  'Ménage',
+  'Électricité',
+  'Autre',
+];
+
+export const MAX_SERVICE_POSTERS = 3;
+
+export interface ServiceListing {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  title: string;
+  category: ServiceCategory;
+  description: string;
+  phone: string;
+  city: string;
+  quartier?: string;
+  posterUrls: string[];
+  isActive: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type GrandeBoutiqueCategory =
+  | 'Supermarché'
+  | 'Restauration rapide'
+  | 'Mode & Retail'
+  | 'Électronique & Télécom'
+  | 'Pharmacie & Santé'
+  | 'Services & Banque'
+  | 'Autre';
+
+export const GRANDE_BOUTIQUE_CATEGORIES: GrandeBoutiqueCategory[] = [
+  'Supermarché',
+  'Restauration rapide',
+  'Mode & Retail',
+  'Électronique & Télécom',
+  'Pharmacie & Santé',
+  'Services & Banque',
+  'Autre',
+];
+
+export interface GrandeBoutique {
+  id: string;
+  name: string;
+  category: GrandeBoutiqueCategory;
+  description: string;
+  logoUrl?: string;
+  bannerUrl?: string;
+  websiteUrl?: string;
+  phone?: string;
+  city: string;
+  address?: string;
+  openingHours?: string;
+  isActive: boolean;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

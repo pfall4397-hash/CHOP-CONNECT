@@ -391,6 +391,50 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "merchantId", "adminId", "action", "createdAt"]
+    },
+    "ServiceListing": {
+      "title": "ServiceListing",
+      "description": "Annonce de service (SVC) publiée par un utilisateur avec au maximum 3 affiches dans une même fenêtre et une description.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Maçonnerie", "Plomberie", "Installation Canal+", "Ménage", "Électricité", "Autre"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "phone": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quartier": { "type": "string", "maxLength": 80 },
+        "posterUrls": { "type": "array", "maxItems": 3 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "ownerName", "title", "category", "description", "phone", "city", "posterUrls", "isActive", "createdAt", "updatedAt"]
+    },
+    "GrandeBoutique": {
+      "title": "GrandeBoutique",
+      "description": "Grande boutique ou enseigne au Sénégal (LGB) gérée exclusivement par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Supermarché", "Restauration rapide", "Mode & Retail", "Électronique & Télécom", "Pharmacie & Santé", "Services & Banque", "Autre"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "logoUrl": { "type": "string", "maxLength": 300 },
+        "bannerUrl": { "type": "string", "maxLength": 300 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "openingHours": { "type": "string", "maxLength": 100 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "description", "city", "isActive", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -469,6 +513,14 @@
     "/subscriptionAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/SubscriptionAuditLog" },
       "description": "Journal immuable d'administration des abonnements et tarifs."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceListing" },
+      "description": "Services locaux (SVC) avec max 3 affiches par annonce."
+    },
+    "/grandesBoutiques/{storeId}": {
+      "schema": { "$ref": "#/entities/GrandeBoutique" },
+      "description": "Grandes boutiques au Sénégal (LGB) gérées exclusivement par l'administrateur."
     }
   }
 }

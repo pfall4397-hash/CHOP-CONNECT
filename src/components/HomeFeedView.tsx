@@ -17,6 +17,8 @@ import {
   ArrowRight,
   Store,
   Clock,
+  Wrench,
+  Building2,
 } from 'lucide-react';
 import {
   collection,
@@ -38,7 +40,6 @@ import {
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
 import { HERO_BANNER_IMAGE } from '../data/catalogSeed';
-import { PRODUCT_CATEGORIES } from '../types/shopconnect';
 import type { Product, ProductComment, Shop } from '../types/shopconnect';
 import {
   clampStr,
@@ -52,6 +53,8 @@ import {
 } from '../utils/format';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
 import { TikTokVideoFeed } from './TikTokVideoFeed';
+import { ServicesModal } from './ServicesModal';
+import { GrandesBoutiquesModal } from './GrandesBoutiquesModal';
 import { productMatchesCity, rankProductsForFeed } from '../utils/feedAlgorithm';
 
 const LOCAL_COMMENTS_KEY = 'shopconnect_local_comments';
@@ -395,6 +398,8 @@ export function HomeFeedView() {
 
   const [filterMode, setFilterMode] = useState<'all' | 'videos' | string>('all');
   const [videoFeedOpen, setVideoFeedOpen] = useState(false);
+  const [servicesOpen, setServicesOpen] = useState(false);
+  const [grandesBoutiquesOpen, setGrandesBoutiquesOpen] = useState(false);
   const [openCommentsId, setOpenCommentsId] = useState<string | null>(null);
   const [localCommentsMap, setLocalCommentsMap] = useState<Record<string, ProductComment[]>>(loadLocalCommentsMap);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -580,13 +585,13 @@ export function HomeFeedView() {
       </section>
 
       {/* Interactive Filter Tabs */}
-      <div className="space-y-2.5">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          <div className="glass-pill inline-flex items-center gap-1 p-1 shrink-0">
+      <div className="space-y-2.5 w-full">
+        <div className="flex items-center justify-center sm:justify-start w-full pb-1">
+          <div className="glass-pill flex sm:inline-flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 p-1 sm:p-1.5 w-full sm:w-auto max-w-full">
             <button
               type="button"
               onClick={() => setFilterMode('all')}
-              className={`glass-pill-item min-h-[34px] px-3.5 text-xs whitespace-nowrap shrink-0 ${
+              className={`glass-pill-item flex-auto sm:flex-initial min-w-0 min-h-[38px] sm:min-h-[36px] md:min-h-[40px] inline-flex items-center justify-center px-2.5 sm:px-4 md:px-5 text-[11px] sm:text-xs md:text-[13px] whitespace-nowrap ${
                 filterMode === 'all'
                   ? 'glass-pill-active font-bold'
                   : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
@@ -597,25 +602,29 @@ export function HomeFeedView() {
             <button
               type="button"
               onClick={() => setVideoFeedOpen(true)}
-              className="glass-pill-item min-h-[34px] inline-flex items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap shrink-0 bg-emerald-600 hover:bg-emerald-500 text-white border border-white/20"
+              className="glass-pill-item flex-auto sm:flex-initial min-w-0 min-h-[38px] sm:min-h-[36px] md:min-h-[40px] inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 md:px-5 text-[11px] sm:text-xs md:text-[13px] font-bold whitespace-nowrap bg-emerald-600 hover:bg-emerald-500 text-white border border-white/20"
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              Vidéos
+              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
+              <span>Vidéos</span>
             </button>
-            {PRODUCT_CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setFilterMode(cat)}
-                className={`glass-pill-item min-h-[34px] px-3.5 text-xs whitespace-nowrap shrink-0 ${
-                  filterMode === cat
-                    ? 'glass-pill-active font-bold'
-                    : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setServicesOpen(true)}
+              title="Services (maçon, plomberie, Canal+, ménage, électricité)"
+              className="glass-pill-item flex-auto sm:flex-initial min-w-0 min-h-[38px] sm:min-h-[36px] md:min-h-[40px] inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 md:px-5 text-[11px] sm:text-xs md:text-[13px] font-bold whitespace-nowrap text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600/15"
+            >
+              <Wrench className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>SVC</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGrandesBoutiquesOpen(true)}
+              title="Les grandes boutiques au Sénégal (Auchan, McDonald's...)"
+              className="glass-pill-item flex-auto sm:flex-initial min-w-0 min-h-[38px] sm:min-h-[36px] md:min-h-[40px] inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 md:px-5 text-[11px] sm:text-xs md:text-[13px] font-bold whitespace-nowrap text-amber-700 dark:text-amber-300 hover:bg-amber-500/15"
+            >
+              <Building2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>LGB</span>
+            </button>
           </div>
         </div>
       </div>
@@ -951,6 +960,11 @@ export function HomeFeedView() {
         onDeleteLocalComment={handleDeleteLocalComment}
         hasMoreProducts={hasMoreProducts}
         onLoadMoreProducts={() => void loadMoreProducts()}
+      />
+      <ServicesModal open={servicesOpen} onClose={() => setServicesOpen(false)} />
+      <GrandesBoutiquesModal
+        open={grandesBoutiquesOpen}
+        onClose={() => setGrandesBoutiquesOpen(false)}
       />
     </div>
   );

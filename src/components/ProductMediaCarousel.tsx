@@ -76,11 +76,9 @@ export function ProductMediaCarousel({
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const isAutoPlayingRef = useRef(false);
   const [isMuted, setIsMuted] = useState(true);
-  const [countdownSec, setCountdownSec] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const delayTimerRef = useRef<number | null>(null);
-  const countdownIntervalRef = useRef<number | null>(null);
   const instanceId = useId();
 
   useEffect(() => {
@@ -103,11 +101,6 @@ export function ProductMediaCarousel({
       window.clearTimeout(delayTimerRef.current);
       delayTimerRef.current = null;
     }
-    if (countdownIntervalRef.current !== null) {
-      window.clearInterval(countdownIntervalRef.current);
-      countdownIntervalRef.current = null;
-    }
-    setCountdownSec(null);
     isAutoPlayingRef.current = false;
     setIsAutoPlaying(false);
     if (inlineVideoRef.current) {
@@ -170,11 +163,6 @@ export function ProductMediaCarousel({
         window.clearTimeout(delayTimerRef.current);
         delayTimerRef.current = null;
       }
-      if (countdownIntervalRef.current !== null) {
-        window.clearInterval(countdownIntervalRef.current);
-        countdownIntervalRef.current = null;
-      }
-      setCountdownSec(null);
     };
 
     const observer = new IntersectionObserver(
@@ -183,10 +171,6 @@ export function ProductMediaCarousel({
         if (!entry) return;
         if (entry.isIntersecting && entry.intersectionRatio >= 0.4 && !document.hidden) {
           if (delayTimerRef.current !== null || isAutoPlayingRef.current) return;
-          setCountdownSec(5);
-          countdownIntervalRef.current = window.setInterval(() => {
-            setCountdownSec((prev) => (prev && prev > 1 ? prev - 1 : null));
-          }, 1000);
           delayTimerRef.current = window.setTimeout(() => {
             clearCountdown();
             if (document.hidden) return;
@@ -276,11 +260,6 @@ export function ProductMediaCarousel({
         window.clearTimeout(delayTimerRef.current);
         delayTimerRef.current = null;
       }
-      if (countdownIntervalRef.current !== null) {
-        window.clearInterval(countdownIntervalRef.current);
-        countdownIntervalRef.current = null;
-      }
-      setCountdownSec(null);
       claimActiveVideo(instanceId);
       isAutoPlayingRef.current = true;
       setIsAutoPlaying(true);
@@ -371,11 +350,6 @@ export function ProductMediaCarousel({
                   >
                     <Play className="w-6 h-6 fill-current ml-0.5" />
                   </button>
-                  {countdownSec !== null && (
-                    <span className="absolute top-[66px] right-3 z-20 px-2.5 py-1 rounded-full bg-black/60 text-white text-[10px] font-semibold tabular-nums backdrop-blur-md border border-white/15 pointer-events-none">
-                      Lecture dans {countdownSec}s
-                    </span>
-                  )}
                 </>
               )}
             </div>
@@ -395,11 +369,6 @@ export function ProductMediaCarousel({
                 onPlay={() => claimActiveVideo(instanceId)}
                 className="w-full h-full object-cover bg-black"
               />
-              {countdownSec !== null && !isAutoPlaying && (
-                <span className="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-full bg-black/65 text-white text-[10px] font-semibold backdrop-blur-sm pointer-events-none">
-                  Lecture dans {countdownSec}s
-                </span>
-              )}
             </div>
           )
         ) : isCurrentBroken ? (
@@ -473,7 +442,9 @@ export function ProductMediaCarousel({
             {/* Slide counter */}
             <div
               className={`absolute ${
-                overlayLayout ? 'top-[66px] right-3 z-20' : 'top-2.5 right-2.5 z-10'
+                overlayLayout
+                  ? 'top-[66px] right-3 z-20 opacity-0 sm:group-hover:opacity-90 pointer-events-none transition-opacity'
+                  : 'top-2.5 right-2.5 z-10'
               } px-2 py-0.5 rounded-full bg-black/50 text-white text-[11px] font-mono-num backdrop-blur-sm`}
             >
               {index + 1}/{slides.length}
@@ -482,7 +453,9 @@ export function ProductMediaCarousel({
             {current?.kind !== 'video' && (
               <div
                 className={`absolute ${
-                  overlayLayout ? 'top-[69px] z-20' : 'bottom-2.5 z-10'
+                  overlayLayout
+                    ? 'top-[69px] z-20 opacity-0 sm:group-hover:opacity-95 focus-within:opacity-100 pointer-events-none sm:group-hover:pointer-events-auto transition-opacity'
+                    : 'bottom-2.5 z-10'
                 } left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/40 backdrop-blur-sm`}
               >
                 {slides.map((_, i) => (
@@ -507,12 +480,12 @@ export function ProductMediaCarousel({
         {audioUrl && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`absolute left-2 right-2 z-20 flex items-center gap-2 rounded-xl bg-black/75 backdrop-blur-sm px-2.5 py-1.5 text-white ${
+            className={`absolute left-2 right-2 z-20 flex items-center gap-2 rounded-xl backdrop-blur-sm px-2.5 py-1.5 text-white transition-opacity ${
               overlayLayout
-                ? 'top-[104px]'
+                ? 'top-[104px] bg-black/30 opacity-40 hover:opacity-100 focus-within:opacity-100 hover:bg-black/65'
                 : hasMultiple && current?.kind !== 'video'
-                  ? 'bottom-9'
-                  : 'bottom-2'
+                  ? 'bottom-9 bg-black/75'
+                  : 'bottom-2 bg-black/75'
             }`}
           >
             <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
