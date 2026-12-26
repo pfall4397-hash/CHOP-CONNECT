@@ -21,6 +21,7 @@ import { AuthModal } from './components/AuthModal';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { ShopStorefrontModal } from './components/ShopStorefrontModal';
 import { OrderQrVerifyModal } from './components/OrderQrVerifyModal';
+import { extractOrderIdFromQrInput } from './utils/orderQr';
 import type { MainTab } from './types/shopconnect';
 
 const NAV_TABS: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -74,7 +75,7 @@ function MainShell() {
     const handleHash = () => {
       const hash = window.location.hash;
       if (hash.startsWith('#order-')) {
-        const id = decodeURIComponent(hash.slice(7)).trim();
+        const id = extractOrderIdFromQrInput(hash);
         if (id) setQrOrderId(id);
       } else if (hash.startsWith('#product-')) {
         setActiveTab('accueil');

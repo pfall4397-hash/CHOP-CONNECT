@@ -28,6 +28,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   limit,
   onSnapshot,
@@ -478,7 +479,7 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
           createdAt: editingService.createdAt,
           updatedAt: serverTimestamp(),
         };
-        if (cleanQuartier) payload.quartier = cleanQuartier;
+        payload.quartier = cleanQuartier ? cleanQuartier : deleteField();
         await updateDoc(doc(db, 'services', editingService.id), payload);
         notifyToast('Service mis à jour avec succès.', 'success');
       } else {

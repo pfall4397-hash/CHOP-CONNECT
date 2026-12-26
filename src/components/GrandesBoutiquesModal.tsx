@@ -19,6 +19,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   limit,
   onSnapshot,
@@ -316,17 +317,22 @@ export function GrandesBoutiquesModal({ open, onClose }: GrandesBoutiquesModalPr
         createdAt: editingStore ? editingStore.createdAt : serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      if (cleanLogo) payload.logoUrl = cleanLogo;
-      if (cleanBanner) payload.bannerUrl = cleanBanner;
-      if (cleanWebsite) payload.websiteUrl = cleanWebsite;
-      if (cleanPhone) payload.phone = cleanPhone;
-      if (cleanAddress) payload.address = cleanAddress;
-      if (cleanHours) payload.openingHours = cleanHours;
-
       if (editingStore) {
+        payload.logoUrl = cleanLogo ? cleanLogo : deleteField();
+        payload.bannerUrl = cleanBanner ? cleanBanner : deleteField();
+        payload.websiteUrl = cleanWebsite ? cleanWebsite : deleteField();
+        payload.phone = cleanPhone ? cleanPhone : deleteField();
+        payload.address = cleanAddress ? cleanAddress : deleteField();
+        payload.openingHours = cleanHours ? cleanHours : deleteField();
         await updateDoc(doc(db, 'grandesBoutiques', editingStore.id), payload);
         notifyToast('Grande boutique mise à jour.', 'success');
       } else {
+        if (cleanLogo) payload.logoUrl = cleanLogo;
+        if (cleanBanner) payload.bannerUrl = cleanBanner;
+        if (cleanWebsite) payload.websiteUrl = cleanWebsite;
+        if (cleanPhone) payload.phone = cleanPhone;
+        if (cleanAddress) payload.address = cleanAddress;
+        if (cleanHours) payload.openingHours = cleanHours;
         await setDoc(doc(db, 'grandesBoutiques', storeId), payload);
         notifyToast('Grande boutique ajoutée (LGB).', 'success');
       }

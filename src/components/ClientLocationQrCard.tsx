@@ -90,6 +90,7 @@ export function ClientLocationQrCard({
   captureLabel,
 }: ClientLocationQrCardProps) {
   const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
 
   const hasExactGps =
     typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng);
@@ -104,6 +105,17 @@ export function ClientLocationQrCard({
       await navigator.clipboard.writeText(valueToCopy);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCopyId = async () => {
+    if (!orderId || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(orderId.trim());
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 2000);
     } catch {
       // ignore clipboard errors
     }
@@ -173,10 +185,15 @@ export function ClientLocationQrCard({
               <p className="text-xs text-slate-600 dark:text-slate-400">{subtitle}</p>
             )}
 
-            {secureOrderUrl && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Ce QR Code contient uniquement un identifiant protégé. Les détails (nom, téléphone, produits, GPS) sont chargés après contrôle des droits.
-              </p>
+            {secureOrderUrl && orderId && (
+              <div className="space-y-1">
+                <p className="text-[11px] font-mono-num text-slate-700 dark:text-slate-300 break-all">
+                  ID commande : <span className="font-bold">{orderId}</span>
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Ce QR Code contient uniquement un identifiant protégé. Les détails (nom, téléphone, produits, GPS) sont chargés après contrôle des droits.
+                </p>
+              </div>
             )}
 
             {hasExactGps && lat !== undefined && lng !== undefined ? (
@@ -218,6 +235,16 @@ export function ClientLocationQrCard({
               </a>
             )}
 
+            {orderId && (
+              <button
+                type="button"
+                onClick={handleCopyId}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                {copiedId ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedId ? 'ID copié' : 'Copier ID'}
+              </button>
+            )}
             {qrValue && (
               <button
                 type="button"

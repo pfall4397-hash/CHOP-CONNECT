@@ -1056,7 +1056,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => {});
   }, [firebaseUser, userProfile, myShop]);
 
-  const isCourier = userProfile?.role === 'courier';
+  const isCourier = Boolean(firebaseUser?.uid && firebaseUser?.emailVerified);
 
   // Authenticated User-Scoped Listeners (Orders, Conversations, Notifications)
   useEffect(() => {
@@ -1509,6 +1509,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await current.reload();
     const refreshed = auth.currentUser;
     if (refreshed?.emailVerified) {
+      await refreshed.getIdToken(true);
       await syncAuthenticatedUser(refreshed);
       notifyToast('Adresse e-mail vérifiée ! Votre compte est actif.', 'success');
       return true;

@@ -729,7 +729,7 @@ export function HomeFeedView() {
                         <span className="text-xs sm:text-sm font-bold truncate text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)] group-hover:text-emerald-300">
                           {product.shopName}
                         </span>
-                        {(resolvedShop.isVerified || product.shopVerified) && (
+                        {(matchedShop ? matchedShop.isVerified : Boolean(product.shopVerified)) && (
                           <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-emerald-400 drop-shadow-sm" />
                         )}
                       </div>

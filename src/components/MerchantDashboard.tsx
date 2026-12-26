@@ -347,6 +347,35 @@ export function MerchantDashboard() {
     }
   };
 
+  const handleAssignCourier = async (order: Order) => {
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail pour gérer les commandes.', 'info');
+      return;
+    }
+    const courierName = clampStr(courierDrafts[order.id] ?? order.courierName ?? '', 80);
+    const rawCourierId = (courierIdDrafts[order.id] ?? order.courierId ?? '').trim();
+    const nextCourierId = rawCourierId ? sanitizeId(rawCourierId) : '';
+    setBusyOrderId(order.id);
+    try {
+      await updateDoc(doc(db, 'orders', order.id), {
+        courierId: nextCourierId,
+        courierName,
+        updatedAt: serverTimestamp(),
+      });
+      notifyToast(
+        nextCourierId
+          ? `Livreur assigné (${courierName || nextCourierId})`
+          : 'Attribution livreur mise à jour',
+        'success',
+      );
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible d’assigner ce livreur.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
   const handleRefundOrder = async (order: Order) => {
     if (!firebaseUser?.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de rembourser une commande.', 'info');
@@ -988,6 +1017,19 @@ export function MerchantDashboard() {
                         title="Identifiant UID du compte livreur pour afficher la course dans son espace Livraisons"
                         className="px-2.5 py-1.5 text-xs font-mono-num rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 w-full sm:w-36"
                       />
+                      {((courierIdDrafts[order.id] !== undefined &&
+                        courierIdDrafts[order.id].trim() !== (order.courierId || '')) ||
+                        (courierDrafts[order.id] !== undefined &&
+                          courierDrafts[order.id].trim() !== (order.courierName || ''))) && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAssignCourier(order)}
+                          className="px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
+                        >
+                          Assigner
+                        </button>
+                      )}
 
                       {order.orderStatus === 'pending' && (
                         <button
