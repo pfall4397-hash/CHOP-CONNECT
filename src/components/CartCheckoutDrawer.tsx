@@ -44,7 +44,9 @@ export function CartCheckoutDrawer() {
     setIsAuthModalOpen,
     shops,
     firestoreProductIds,
-    commissionRate,
+    effectiveCommissionRate,
+    freeLaunchMode,
+    wavePaymentsEnabled,
     notifyToast,
     setActiveTab,
     userPreferences,
@@ -55,7 +57,11 @@ export function CartCheckoutDrawer() {
   const [deliveryCity, setDeliveryCity] = useState(userProfile?.city || 'Dakar');
   const [deliveryAddress, setDeliveryAddress] = useState(userProfile?.address || '');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    userPreferences.defaultPaymentMethod === 'cod' ? 'cod' : 'wave',
+    freeLaunchMode && !wavePaymentsEnabled
+      ? 'cod'
+      : userPreferences.defaultPaymentMethod === 'cod'
+        ? 'cod'
+        : 'wave',
   );
   const [paymentPhone, setPaymentPhone] = useState(userProfile?.phone || '77');
   const [submitting, setSubmitting] = useState(false);
@@ -345,7 +351,7 @@ export function CartCheckoutDrawer() {
         const shopSubtotal = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
         const shopDelivery = shopSubtotal >= 50000 ? 0 : 1500;
         const shopTotal = shopSubtotal + shopDelivery;
-        const shopCommission = Math.round(shopSubtotal * commissionRate);
+        const shopCommission = Math.round(shopSubtotal * effectiveCommissionRate);
         const orderId = sanitizeId(`ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
         const paymentId = sanitizeId(`pay_${orderId}`);
 
@@ -1007,7 +1013,12 @@ export function CartCheckoutDrawer() {
                   </div>
 
                   {paymentMethod === 'wave' && (
-                    <div className="mt-3">
+                    <div className="mt-3 space-y-2">
+                      {freeLaunchMode && !wavePaymentsEnabled && (
+                        <p className="text-[11px] text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-900 rounded-xl px-3 py-2">
+                          Phase de lancement gratuite : la redirection automatique Wave Business est en préparation et reste désactivée. Aucun frais plateforme n’est prélevé.
+                        </p>
+                      )}
                       <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
                         Numéro {PAYMENT_METHOD_LABELS.wave.label} (seul le format masqué est conservé)
                       </label>

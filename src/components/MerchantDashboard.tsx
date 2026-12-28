@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Store, TrendingUp, Package, Truck, Check, RotateCcw, QrCode, MapPin, CreditCard, Search, Video, Lock, Unlock, Trash2, X, Power } from 'lucide-react';
+import { Store, TrendingUp, Package, Truck, CheckCircle2, RotateCcw, QrCode, MapPin, CreditCard, Search, Video, Lock, Unlock, Trash2, X } from 'lucide-react';
 import {
   collection,
   doc,
@@ -33,15 +33,6 @@ import { extractOrderIdFromQrInput } from '../utils/orderQr';
 import { computeVideoUnlockStatus } from '../utils/videoUnlock';
 import { ClientLocationQrCard } from './ClientLocationQrCard';
 import { OrderQrVerifyModal } from './OrderQrVerifyModal';
-import {
-  REGION_NAMES,
-  getCommunes,
-  getCoordsForLocation,
-  getDepartments,
-  getQuartiers,
-  inferRegionFromCity,
-} from '../data/senegalLocations';
-import { hashPhoneSha256 } from '../utils/contactMatch';
 
 export function MerchantDashboard() {
   const {
@@ -54,24 +45,14 @@ export function MerchantDashboard() {
     firebaseUser,
     isAdmin,
     canPublish,
-    commissionRate,
+    effectiveCommissionRate,
+    freeLaunchMode,
     merchantSubscription,
     openSubscriptionTab,
     notifyToast,
     setActiveTab,
   } = useApp();
 
-  const [shopName, setShopName] = useState(myShop?.name || '');
-  const [shopDesc, setShopDesc] = useState(myShop?.description || '');
-  const [shopPhone, setShopPhone] = useState(myShop?.phone || '');
-  const [shopCity, setShopCity] = useState(myShop?.city || '');
-  const [shopRegion, setShopRegion] = useState(myShop?.region || inferRegionFromCity(myShop?.city) || 'Dakar');
-  const [shopDepartment, setShopDepartment] = useState(myShop?.department || '');
-  const [shopCommune, setShopCommune] = useState(myShop?.commune || myShop?.city || '');
-  const [shopQuartier, setShopQuartier] = useState(myShop?.quartier || '');
-  const [shopWaveUrl, setShopWaveUrl] = useState(myShop?.waveBusinessUrl || '');
-  const [savingShop, setSavingShop] = useState(false);
-  const [togglingOpen, setTogglingOpen] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [courierDrafts, setCourierDrafts] = useState<Record<string, string>>({});
   const [courierIdDrafts, setCourierIdDrafts] = useState<Record<string, string>>({});
@@ -81,26 +62,6 @@ export function MerchantDashboard() {
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
-
-  useEffect(() => {
-    if (myShop) {
-      setShopName(myShop.name || '');
-      setShopDesc(myShop.description || '');
-      setShopPhone(myShop.phone || '');
-      setShopCity(myShop.city || '');
-      const inferredRegion = myShop.region || inferRegionFromCity(myShop.city) || 'Dakar';
-      setShopRegion(inferredRegion);
-      const depts = getDepartments(inferredRegion);
-      setShopDepartment(myShop.department || depts[0] || '');
-      setShopCommune(myShop.commune || myShop.city || '');
-      setShopQuartier(myShop.quartier || '');
-      setShopWaveUrl(myShop.waveBusinessUrl || '');
-    }
-  }, [myShop]);
-
-  const shopDepartments = getDepartments(shopRegion);
-  const shopCommunes = getCommunes(shopRegion, shopDepartment);
-  const shopQuartiers = getQuartiers(shopRegion, shopDepartment, shopCommune);
 
   const myProducts = useMemo(() => {
     if (!myShop || !firebaseUser) return [];
@@ -120,7 +81,7 @@ export function MerchantDashboard() {
   const stats = useMemo(() => {
     const validOrders = myOrders.filter((o) => o.orderStatus !== 'cancelled' && o.orderStatus !== 'refunded');
     const grossRevenue = validOrders.reduce((s, o) => s + o.totalAmount, 0);
-    const totalCommission = validOrders.reduce((s, o) => s + (o.commissionAmount || Math.round(o.subtotal * commissionRate)), 0);
+    const totalCommission = validOrders.reduce((s, o) => s + (typeof o.commissionAmount === 'number' ? o.commissionAmount : Math.round(o.subtotal * effectiveCommissionRate)), 0);
     const netRevenue = Math.max(0, grossRevenue - totalCommission);
     const availableStock = myProducts.reduce((s, p) => s + p.stock, 0);
     const soldCount = myProducts.reduce((s, p) => s + (p.soldCount || 0), 0);
@@ -133,7 +94,7 @@ export function MerchantDashboard() {
       soldCount,
       uniqueCustomers,
     };
-  }, [myOrders, myProducts, commissionRate]);
+  }, [myOrders, myProducts, effectiveCommissionRate]);
 
   const videoUnlock = useMemo(
     () =>
@@ -192,95 +153,6 @@ export function MerchantDashboard() {
       </div>
     );
   }
-
-  const isShopOpen = myShop.isOpen !== false;
-
-  const handleToggleShopOpen = async () => {
-    if (!firebaseUser?.emailVerified) {
-      notifyToast('Veuillez vérifier votre e-mail avant de modifier le statut de votre boutique.', 'info');
-      return;
-    }
-    const nextOpen = !isShopOpen;
-    setTogglingOpen(true);
-    try {
-      await updateDoc(doc(db, 'shops', myShop.id), {
-        isOpen: nextOpen,
-        updatedAt: serverTimestamp(),
-      });
-      notifyToast(
-        nextOpen
-          ? 'Boutique ouverte : les clients peuvent à nouveau commander.'
-          : 'Boutique fermée : vos produits restent visibles mais les achats sont suspendus.',
-        nextOpen ? 'success' : 'info',
-      );
-    } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Impossible de changer le statut de la boutique.'), 'error');
-      logFirestoreError(err, OperationType.UPDATE, `shops/${myShop.id}`);
-    } finally {
-      setTogglingOpen(false);
-    }
-  };
-
-  const handleSaveShop = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!firebaseUser?.emailVerified) {
-      notifyToast('Veuillez vérifier votre e-mail avant de modifier votre boutique.', 'info');
-      return;
-    }
-    const cleanWaveUrl = clampStr(shopWaveUrl, 300);
-    if (cleanWaveUrl) {
-      try {
-        const parsed = new URL(cleanWaveUrl);
-        if (
-          parsed.protocol !== 'https:' ||
-          (parsed.hostname !== 'pay.wave.com' && parsed.hostname !== 'checkout.wave.com')
-        ) {
-          notifyToast('Le lien Wave Business doit commencer par https://pay.wave.com/', 'error');
-          return;
-        }
-      } catch {
-        notifyToast('Lien Wave Business invalide (ex : https://pay.wave.com/m/boutique)', 'error');
-        return;
-      }
-    }
-    const cleanName = clampStr(shopName || myShop.name, 80);
-    if (cleanName.length < 2) {
-      notifyToast('Le nom de la boutique doit contenir au moins 2 caractères.', 'error');
-      return;
-    }
-    setSavingShop(true);
-    try {
-      const cleanPhone = clampStr(shopPhone, 30);
-      const phoneHash = cleanPhone ? await hashPhoneSha256(cleanPhone) : '';
-      const resolvedCity = clampStr(shopCommune || shopCity || shopRegion, 80) || myShop.city || 'Dakar';
-      const coords = getCoordsForLocation({
-        region: shopRegion,
-        department: shopDepartment,
-        commune: shopCommune,
-        city: resolvedCity,
-      });
-      await updateDoc(doc(db, 'shops', myShop.id), {
-        name: cleanName,
-        description: clampStr(shopDesc, 600),
-        phone: cleanPhone,
-        ...(phoneHash ? { phoneHash } : {}),
-        city: resolvedCity,
-        region: clampStr(shopRegion, 80),
-        department: clampStr(shopDepartment, 80),
-        commune: clampStr(shopCommune || resolvedCity, 80),
-        quartier: clampStr(shopQuartier, 80),
-        ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
-        waveBusinessUrl: cleanWaveUrl,
-        updatedAt: serverTimestamp(),
-      });
-      notifyToast('Paramètres et localisation de la boutique enregistrés', 'success');
-    } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Impossible de mettre à jour la boutique.'), 'error');
-      logFirestoreError(err, OperationType.UPDATE, `shops/${myShop.id}`);
-    } finally {
-      setSavingShop(false);
-    }
-  };
 
   const resolveOrderPaymentDoc = async (order: Order): Promise<DocumentSnapshot | null> => {
     if (!firebaseUser) return null;
@@ -491,66 +363,27 @@ export function MerchantDashboard() {
 
   return (
     <div className="space-y-6">
-      {/* Bouton Ouvrir / Fermer ma boutique */}
-      <div
-        className={`rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
-          isShopOpen
-            ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-900'
-            : 'bg-rose-50/80 dark:bg-rose-950/35 border-rose-200 dark:border-rose-900'
-        }`}
-      >
-        <div className="flex items-start gap-3 min-w-0">
-          <div
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-              isShopOpen
-                ? 'bg-emerald-600 text-white'
-                : 'bg-rose-600 text-white'
-            }`}
-          >
-            <Power className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                {isShopOpen ? 'Boutique ouverte' : 'Boutique fermée'}
-              </h3>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                  isShopOpen
-                    ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-rose-600/15 text-rose-700 dark:text-rose-300'
-                }`}
-              >
-                {isShopOpen ? '● En ligne' : '● Achats suspendus'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              {isShopOpen
-                ? 'Les clients peuvent consulter vos produits et passer des commandes normalement.'
-                : 'Les clients peuvent toujours voir vos produits, mais ne peuvent pas effectuer d’achats pour le moment.'}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          disabled={togglingOpen}
-          onClick={() => void handleToggleShopOpen()}
-          className={`min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
-            isShopOpen
-              ? 'bg-rose-600 hover:bg-rose-700 text-white'
-              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-          }`}
-        >
-          <Power className="w-4 h-4" />
-          {togglingOpen
-            ? 'Mise à jour...'
-            : isShopOpen
-              ? 'Fermer ma boutique'
-              : 'Ouvrir ma boutique'}
-        </button>
-      </div>
 
-      {merchantSubscription && subAccess && (
+      {freeLaunchMode ? (
+        <div className="rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-950 dark:text-emerald-100">
+          <div className="flex items-start gap-2.5 text-xs">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <p className="font-bold">Phase de lancement 100 % gratuite</p>
+              <p className="opacity-85 mt-0.5">
+                Aucun abonnement ni paiement requis. Publiez librement et profitez de toutes les fonctionnalités de CHOP-CONNECT.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openSubscriptionTab}
+            className="px-4 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white/80 dark:bg-slate-900/60 hover:bg-white dark:hover:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-xs font-semibold whitespace-nowrap shrink-0"
+          >
+            Détails du lancement
+          </button>
+        </div>
+      ) : merchantSubscription && subAccess && (
         <div
           className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
             subAccess.state === 'active'
@@ -640,16 +473,23 @@ export function MerchantDashboard() {
             <Video className="w-4 h-4 text-emerald-600" />
             Publication de vidéos
           </h3>
-          <span
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 ${
-              videoUnlock.unlocked
-                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-            }`}
-          >
-            {videoUnlock.unlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            {videoUnlock.unlocked ? 'Débloqué' : 'Verrouillé'}
-          </span>
+          <div className="flex items-center gap-2">
+            {!videoUnlock.unlocked && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                1 000 « J’aime » et 50 clients requis
+              </span>
+            )}
+            <span
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 ${
+                videoUnlock.unlocked
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {videoUnlock.unlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              {videoUnlock.unlocked ? 'Débloqué' : 'Verrouillé'}
+            </span>
+          </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div className="space-y-1">
@@ -684,8 +524,7 @@ export function MerchantDashboard() {
       </div>
 
       {/* Chart + Shop Settings */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-emerald-600" />
@@ -719,123 +558,6 @@ export function MerchantDashboard() {
             })}
           </svg>
         </div>
-
-        <form
-          onSubmit={handleSaveShop}
-          className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3"
-        >
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <Store className="w-4 h-4 text-emerald-600" />
-            Paramètres de ma boutique
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              value={shopName}
-              onChange={(e) => setShopName(e.target.value)}
-              placeholder="Nom de boutique"
-              className="px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-            />
-            <input
-              type="tel"
-              value={shopPhone}
-              onChange={(e) => setShopPhone(e.target.value)}
-              placeholder="Téléphone"
-              className="px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <select
-              value={shopRegion}
-              onChange={(e) => {
-                const r = e.target.value;
-                setShopRegion(r);
-                const d = getDepartments(r)[0] || '';
-                setShopDepartment(d);
-                const c = getCommunes(r, d)[0] || '';
-                setShopCommune(c);
-                setShopCity(c || r);
-                setShopQuartier(getQuartiers(r, d, c)[0] || '');
-              }}
-              aria-label="Région de la boutique"
-              className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-            >
-              {REGION_NAMES.map((r) => (
-                <option key={r} value={r}>{r}</option>
-              ))}
-            </select>
-            <select
-              value={shopDepartment}
-              onChange={(e) => {
-                const d = e.target.value;
-                setShopDepartment(d);
-                const c = getCommunes(shopRegion, d)[0] || '';
-                setShopCommune(c);
-                setShopCity(c || shopRegion);
-                setShopQuartier(getQuartiers(shopRegion, d, c)[0] || '');
-              }}
-              aria-label="Département de la boutique"
-              className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-            >
-              {shopDepartments.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
-            <select
-              value={shopCommune}
-              onChange={(e) => {
-                const c = e.target.value;
-                setShopCommune(c);
-                setShopCity(c);
-                setShopQuartier(getQuartiers(shopRegion, shopDepartment, c)[0] || '');
-              }}
-              aria-label="Commune de la boutique"
-              className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-            >
-              {shopCommunes.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-            <select
-              value={shopQuartier}
-              onChange={(e) => setShopQuartier(e.target.value)}
-              aria-label="Quartier de la boutique"
-              className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-            >
-              {shopQuartiers.map((q) => (
-                <option key={q} value={q}>{q}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Lien marchand Wave Business (optionnel)
-            </label>
-            <input
-              type="url"
-              value={shopWaveUrl}
-              onChange={(e) => setShopWaveUrl(e.target.value)}
-              placeholder="https://pay.wave.com/m/votre-boutique"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-            />
-          </div>
-          <textarea
-            rows={2}
-            value={shopDesc}
-            onChange={(e) => setShopDesc(e.target.value)}
-            placeholder="Description"
-            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-          />
-          <button
-            type="submit"
-            disabled={savingShop}
-            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <Check className="w-3.5 h-3.5" />
-            {savingShop ? 'Enregistrement...' : 'Mettre à jour la boutique'}
-          </button>
-        </form>
-      </div>
 
       {/* Orders & Courier Dispatch Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">

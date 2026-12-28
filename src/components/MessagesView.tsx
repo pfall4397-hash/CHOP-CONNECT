@@ -148,6 +148,7 @@ export function MessagesView() {
     isSocketConnected,
     sendSignal,
     subscribeSignal,
+    setActiveTab,
     notifyToast,
   } = useApp();
 
@@ -919,7 +920,7 @@ export function MessagesView() {
 
   if (!firebaseUser) {
     return (
-      <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
+      <div className="max-w-xl mx-3 my-6 md:mx-auto md:my-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
         <MessageCircle className="w-10 h-10 text-emerald-600 mx-auto" />
         <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
           Messagerie privée & Appels vidéo
@@ -939,7 +940,7 @@ export function MessagesView() {
   }
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-10.5rem)] min-h-[460px] max-h-[780px] lg:h-[680px] shadow-sm">
+    <div className="bg-white dark:bg-slate-900 border-0 md:border border-slate-200 dark:border-slate-800 rounded-none md:rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-9.5rem)] md:min-h-[500px] md:max-h-[820px] lg:h-[680px] shadow-none md:shadow-sm">
       {/* Conversations / Contacts Sidebar */}
       <aside
         className={`lg:col-span-4 border-r border-slate-200 dark:border-slate-800 flex flex-col min-h-0 bg-white dark:bg-slate-900 ${
@@ -948,9 +949,19 @@ export function MessagesView() {
       >
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 space-y-3 bg-slate-50/70 dark:bg-slate-900">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              Discussions
-            </h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('accueil')}
+                aria-label="Retour à l'accueil"
+                className="md:hidden glass-icon-btn h-8 w-8 -ml-1"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Discussions
+              </h2>
+            </div>
             <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100/80 dark:bg-emerald-950/70 px-2 py-0.5 rounded-full">
               {conversations.length}
             </span>
@@ -1552,7 +1563,7 @@ export function MessagesView() {
             {/* WhatsApp-style Message Composer */}
             <form
               onSubmit={handleSendText}
-              className="px-2 sm:px-3 py-2 bg-[#f0f2f5] dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1 sm:gap-2 shrink-0"
+              className="px-2 sm:px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] md:py-2 bg-[#f0f2f5] dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1 sm:gap-2 shrink-0"
             >
               <button
                 type="button"

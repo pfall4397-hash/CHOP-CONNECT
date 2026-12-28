@@ -1,7 +1,7 @@
 import type { Order, Product } from '../types/shopconnect';
 
-export const VIDEO_UNLOCK_MIN_CLIENTS = 10;
-export const VIDEO_UNLOCK_MIN_LIKES = 20;
+export const VIDEO_UNLOCK_MIN_CLIENTS = 50;
+export const VIDEO_UNLOCK_MIN_LIKES = 1000;
 
 export interface VideoUnlockStatus {
   unlocked: boolean;
@@ -46,18 +46,14 @@ export function computeVideoUnlockStatus(params: {
   const likesMet = totalLikes >= VIDEO_UNLOCK_MIN_LIKES;
 
   let unlockedBy: VideoUnlockStatus['unlockedBy'] = null;
-  if (isAdmin && !clientsMet && !likesMet) {
-    unlockedBy = 'admin';
-  } else if (clientsMet && likesMet) {
+  if (clientsMet && likesMet) {
     unlockedBy = 'both';
-  } else if (clientsMet) {
-    unlockedBy = 'clients';
-  } else if (likesMet) {
-    unlockedBy = 'likes';
+  } else if (isAdmin) {
+    unlockedBy = 'admin';
   }
 
   return {
-    unlocked: Boolean(isAdmin || clientsMet || likesMet),
+    unlocked: Boolean(isAdmin || (clientsMet && likesMet)),
     unlockedBy,
     uniqueCustomers,
     totalLikes,

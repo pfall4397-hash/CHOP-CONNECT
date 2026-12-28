@@ -1,12 +1,12 @@
 /**
- * Algorithme intelligent du fil d'actualité CHOP-CONNECT (inspiré de TikTok).
- * Combine :
- *  - proximité géographique (Quartier > Commune > Ville/Région)
- *  - engagement & performance commerciale (clients/ventes, abonnés, likes, commentaires)
- *  - qualité & fraîcheur (présence vidéo/photos, récence)
- *  - découverte équitable des nouveaux / petits commerçants
- *  - rapprochement confidentiel des contacts (hashes SHA-256 opt-in uniquement)
- *  - entrelacement anti-répétition pour éviter trop de posts consécutifs du même commerçant
+ * Algorithme de recommandation équitable CHOP-CONNECT.
+ * Objectif : offrir une visibilité juste à tous les commerçants (petits, nouveaux et établis) :
+ *  - influence limitée et plafonnée des likes/ventes/abonnés (aucun monopole des grands comptes)
+ *  - avantage neutralisé pour le badge vérifié et la vidéo (évite de pénaliser les boutiques sans déblocage vidéo)
+ *  - fraîcheur & qualité visuelle accessible à tous (photos et description claire)
+ *  - rotation équitable des opportunités sur chaque créneau pour faire remonter toutes les boutiques actives
+ *  - proximité géographique & rapprochement confidentiel des contacts (hashes SHA-256 opt-in uniquement)
+ *  - espacement anti-répétition strict entre publications d'une même boutique
  */
 
 import type { Product, Shop } from '../types/shopconnect';
@@ -79,7 +79,7 @@ export function rankProductsForFeed(
   ctx: FeedRankingContext
 ): RankedProduct[] {
   const now = Date.now();
-  const seed = ctx.seed ?? Math.floor(now / (1000 * 60 * 15)); // se renouvelle doucement toutes les 15 min
+  const seed = ctx.seed ?? Math.floor(now / (1000 * 60 * 15)); // rotation équitable toutes les 15 min
   const userCoords = getCoordsForLocation({
     region: ctx.userRegion,
     department: ctx.userDepartment,
@@ -104,7 +104,7 @@ export function rankProductsForFeed(
     const distanceKm =
       userCoords && productCoords ? Math.round(haversineDistanceKm(userCoords, productCoords)) : null;
 
-    // 1. Score d'activité & engagement (logarithmique pour ne pas écraser les petits comptes)
+    // 1. Score d'engagement strictement plafonné pour préserver l'équité
     const likes = Math.max(0, product.likesCount || 0);
     const comments = Math.max(0, product.commentsCount || 0);
     const shares = Math.max(0, product.sharesCount || 0);
@@ -112,104 +112,126 @@ export function rankProductsForFeed(
     const followers = Math.max(0, shop?.followersCount || 0);
     const shopSales = Math.max(0, shop?.totalSalesCount || 0);
 
-    const engagementScore =
-      Math.log1p(likes) * 4.5 +
-      Math.log1p(comments) * 6.0 +
-      Math.log1p(shares) * 5.2 +
-      Math.log1p(sold) * 5.0 +
-      Math.log1p(followers) * 3.0 +
-      Math.log1p(shopSales) * 2.2;
+    const rawEngagement =
+      Math.log1p(likes) * 1.1 +
+      Math.log1p(comments) * 1.6 +
+      Math.log1p(shares) * 1.4 +
+      Math.log1p(sold) * 1.3 +
+      Math.log1p(followers) * 0.6 +
+      Math.log1p(shopSales) * 0.5;
+    const engagementScore = Math.min(10, rawEngagement);
 
-    // 2. Score de fraîcheur & qualité visuelle
+    // 2. Score de fraîcheur & qualité visuelle accessible à toutes les boutiques
     const createdMs = toMillis(product.createdAt);
     const ageHours = Math.max(0, (now - createdMs) / 3600000);
-    const freshnessScore = Math.max(0, 18 * Math.exp(-ageHours / 120)); // décroissance douce sur 5 jours
+    const freshnessScore = Math.max(0, 16 * Math.exp(-ageHours / 144)); // décroissance douce sur 6 jours
     const mediaCount = (product.imageUrls || []).length + (product.videoUrl ? 1 : 0) || (product.imageUrl ? 1 : 0);
     const hasVideo = product.mediaType === 'video' || Boolean(product.videoUrl);
     const qualityScore =
-      (mediaCount >= 3 ? 6 : mediaCount >= 1 ? 3 : 0) +
-      (hasVideo ? 5 : 0) +
-      ((product.description || '').length >= 40 ? 3 : 0) +
-      (shop?.isVerified || product.shopVerified ? 4 : 0);
+      (mediaCount >= 3 ? 4 : mediaCount >= 1 ? 3 : 0) +
+      (hasVideo ? 1.5 : 0) +
+      ((product.description || '').length >= 30 ? 3 : 0) +
+      (shop?.isVerified || product.shopVerified ? 1 : 0);
 
-    // 3. Boost découverte pour nouveaux / petits commerçants
-    const isSmallMerchant = followers < 25 && shopSales < 15;
-    const discoveryBoost = isSmallMerchant ? 7.5 + deterministicJitter(product.id, seed) * 5.5 : 0;
+    // 3. Chance équitable & découverte pour les petits / nouveaux commerçants
+    const isSmallMerchant = followers < 50 || shopSales < 30;
+    const discoveryBoost = isSmallMerchant ? 10 + deterministicJitter(product.id, seed) * 6 : 2;
 
-    // 4. Score de proximité locale
+    // 4. Rotation équitable par boutique (toutes les boutiques actives remontent régulièrement)
+    const shopRotationBoost = deterministicJitter(product.shopId || product.id, seed + 31) * 9;
+
+    // 5. Score de proximité locale (pertinence sans exclure les autres régions)
     let localScore = 0;
     const normProdRegion = normalizeCityName(loc.region);
     const normProdCommune = normalizeCityName(loc.commune || loc.city);
     const normProdQuartier = normalizeCityName(loc.quartier);
     if (normUserQuartier && normProdQuartier && normProdQuartier === normUserQuartier) {
-      localScore += 20;
-    } else if (normUserCommune && normProdCommune && normProdCommune === normUserCommune) {
       localScore += 14;
+    } else if (normUserCommune && normProdCommune && normProdCommune === normUserCommune) {
+      localScore += 10;
     } else if (normUserRegion && normProdRegion && normProdRegion === normUserRegion) {
-      localScore += 8;
+      localScore += 6;
     }
 
-    // 5. Boutique suivie
+    // 6. Boutique suivie par l'utilisateur
     const isFollowed = Boolean(ctx.followedShopIds?.has(product.shopId));
-    const followedBoost = isFollowed ? 12 : 0;
+    const followedBoost = isFollowed ? 8 : 0;
 
-    // 6. Contact proche (hash SHA-256 uniquement — confidentialité totale)
+    // 7. Contact proche (hash SHA-256 uniquement — confidentialité totale)
     const isContactMatch = Boolean(
       shop?.phoneHash && ctx.matchedContactHashes && ctx.matchedContactHashes.has(shop.phoneHash)
     );
-    const contactBoost = isContactMatch ? 18 : 0;
+    const contactBoost = isContactMatch ? 12 : 0;
 
-    // 7. Léger facteur de variété type TikTok pour éviter un fil figé
-    const mixJitter = deterministicJitter(product.id, seed + 17) * 6;
+    // 8. Légère variété produit pour garder le fil vivant
+    const mixJitter = deterministicJitter(product.id, seed + 17) * 4.5;
 
-    // 8. Petite pénalité visuelle si la boutique est temporairement fermée (reste visible)
-    const closedPenalty = shop?.isOpen === false ? -6 : 0;
+    // 9. Petite pénalité visuelle si la boutique est temporairement fermée (reste visible)
+    const closedPenalty = shop?.isOpen === false ? -5 : 0;
 
     const totalScore =
       engagementScore +
       freshnessScore +
       qualityScore +
       discoveryBoost +
+      shopRotationBoost +
       localScore +
       followedBoost +
       contactBoost +
       mixJitter +
       closedPenalty;
 
-    let reason: RankedProduct['reason'] = 'trending';
+    let reason: RankedProduct['reason'] = 'discovery';
     if (isContactMatch) reason = 'contact';
     else if (isFollowed) reason = 'followed';
-    else if (localScore >= 14) reason = 'local';
-    else if (isSmallMerchant && discoveryBoost >= 9) reason = 'discovery';
+    else if (localScore >= 10) reason = 'local';
+    else if (!isSmallMerchant && engagementScore >= 7) reason = 'trending';
 
     return { product, score: totalScore, distanceKm, reason };
   });
 
-  // Tri initial décroissant par score
+  // Tri initial décroissant par score équitable
   scored.sort((a, b) => b.score - a.score);
 
-  // Entrelacement équilibré : évite de coller >2 publications consécutives d'une même boutique
+  // Entrelacement équitable strict :
+  // privilégie d'abord une boutique encore peu exposée et absente des 3 derniers emplacements
   const interleaved: RankedProduct[] = [];
   const pool = [...scored];
-  while (pool.length > 0) {
-    const lastShopId = interleaved.length > 0 ? interleaved[interleaved.length - 1].product.shopId : null;
-    const prevShopId = interleaved.length > 1 ? interleaved[interleaved.length - 2].product.shopId : null;
+  const shopExposureCount = new Map<string, number>();
 
-    let pickIdx = 0;
-    if (lastShopId) {
-      const altIdx = pool.findIndex(
-        (item) => item.product.shopId !== lastShopId && (prevShopId === null || item.product.shopId !== prevShopId)
-      );
-      if (altIdx !== -1 && altIdx <= 4) {
-        pickIdx = altIdx;
-      } else {
-        const diffIdx = pool.findIndex((item) => item.product.shopId !== lastShopId);
-        if (diffIdx !== -1 && diffIdx <= 5) {
-          pickIdx = diffIdx;
-        }
+  while (pool.length > 0) {
+    const recentShops = new Set(
+      interleaved.slice(-3).map((item) => item.product.shopId),
+    );
+    const lastShopId = interleaved.length > 0 ? interleaved[interleaved.length - 1].product.shopId : null;
+
+    let bestIdx = 0;
+    let bestEffectiveKey = Number.POSITIVE_INFINITY;
+
+    const windowSize = Math.min(pool.length, 18);
+    for (let i = 0; i < windowSize; i += 1) {
+      const candidateShopId = pool[i].product.shopId;
+      const seenCount = shopExposureCount.get(candidateShopId) || 0;
+      const repeatPenalty =
+        candidateShopId === lastShopId ? 100 : recentShops.has(candidateShopId) ? 20 : 0;
+      const effectiveRank = seenCount * 4 + repeatPenalty + i * 0.35;
+      if (effectiveRank < bestEffectiveKey) {
+        bestEffectiveKey = effectiveRank;
+        bestIdx = i;
       }
     }
-    interleaved.push(pool.splice(pickIdx, 1)[0]);
+
+    // Si toute la fenêtre immédiate répète la dernière boutique, chercher ailleurs dans tout le pool
+    if (lastShopId && pool[bestIdx].product.shopId === lastShopId && pool.length > windowSize) {
+      const altIdx = pool.findIndex((item) => item.product.shopId !== lastShopId);
+      if (altIdx !== -1) {
+        bestIdx = altIdx;
+      }
+    }
+
+    const picked = pool.splice(bestIdx, 1)[0];
+    shopExposureCount.set(picked.product.shopId, (shopExposureCount.get(picked.product.shopId) || 0) + 1);
+    interleaved.push(picked);
   }
 
   return interleaved;

@@ -276,11 +276,13 @@
     },
     "PlatformSettings": {
       "title": "PlatformSettings",
-      "description": "Paramètres globaux de commission et d'initialisation de la plateforme.",
+      "description": "Paramètres globaux de commission, phase de lancement gratuite et activation future de Wave Business.",
       "type": "object",
       "properties": {
         "commissionRate": { "type": "number" },
         "subscriptionAmountXof": { "type": "number" },
+        "freeLaunchMode": { "type": "boolean" },
+        "wavePaymentsEnabled": { "type": "boolean" },
         "seeded": { "type": "boolean" },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -435,6 +437,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "category", "description", "city", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ServiceAccount": {
+      "title": "ServiceAccount",
+      "description": "Compte prestataire de services (nom, numéro de téléphone, quartier) lié à un utilisateur.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "quartier": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "phone", "quartier", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -521,6 +538,10 @@
     "/grandesBoutiques/{storeId}": {
       "schema": { "$ref": "#/entities/GrandeBoutique" },
       "description": "Grandes boutiques au Sénégal (LGB) gérées exclusivement par l'administrateur."
+    },
+    "/serviceAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/ServiceAccount" },
+      "description": "Compte services personnel (nom, numéro de téléphone, quartier) protégé par propriétaire/admin."
     }
   }
 }

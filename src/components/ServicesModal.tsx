@@ -24,12 +24,14 @@ import {
   Sparkles,
   Zap,
   Briefcase,
+  UserCog,
 } from 'lucide-react';
 import {
   collection,
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -44,9 +46,11 @@ import { db, logFirestoreError, OperationType } from '../firebase';
 import {
   MAX_SERVICE_POSTERS,
   SERVICE_CATEGORIES,
+  type ServiceAccount,
   type ServiceCategory,
   type ServiceListing,
 } from '../types/shopconnect';
+import { ServiceAccountCard } from './ServiceAccountCard';
 import { getMajorMarketCities } from '../data/senegalLocations';
 import {
   clampStr,
@@ -98,9 +102,8 @@ function ServicePosterWindow({ posters, title }: { posters: string[]; title: str
 
   if (safePosters.length === 0) {
     return (
-      <div className="relative aspect-[4/3] w-full rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center gap-2 text-slate-400">
-        <ImageIcon className="w-8 h-8" />
-        <span className="text-xs font-medium">Aucune affiche</span>
+      <div className="relative w-full h-full bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-950 flex flex-col items-center justify-center gap-2 text-white/35">
+        <ImageIcon className="w-10 h-10" />
       </div>
     );
   }
@@ -109,75 +112,49 @@ function ServicePosterWindow({ posters, title }: { posters: string[]; title: str
   const currentUrl = resolveMediaUrl(safePosters[currentIdx]);
 
   return (
-    <div className="space-y-2">
-      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-950 border border-slate-200/70 dark:border-slate-800 group">
-        <img
-          src={currentUrl}
-          alt={`${title} — affiche ${currentIdx + 1}`}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-cover"
-        />
-        <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold tabular-nums border border-white/15">
-          {currentIdx + 1}/{safePosters.length}
-        </span>
-        {safePosters.length > 1 && (
-          <>
-            <button
-              type="button"
-              onClick={() => setIndex((prev) => (prev - 1 + safePosters.length) % safePosters.length)}
-              aria-label="Affiche précédente"
-              className="absolute left-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md text-white flex items-center justify-center border border-white/20 transition-opacity"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setIndex((prev) => (prev + 1) % safePosters.length)}
-              aria-label="Affiche suivante"
-              className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full bg-black/55 hover:bg-black/75 backdrop-blur-md text-white flex items-center justify-center border border-white/20 transition-opacity"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5">
-              {safePosters.map((_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setIndex(i)}
-                  aria-label={`Voir l'affiche ${i + 1}`}
-                  className={`h-1.5 rounded-full transition-all ${
-                    i === currentIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/80'
-                  }`}
-                />
-              ))}
-            </div>
-          </>
-        )}
-      </div>
-
+    <div className="relative w-full h-full bg-slate-950 overflow-hidden group select-none">
+      <img
+        src={currentUrl}
+        alt={`${title} — affiche ${currentIdx + 1}`}
+        loading="lazy"
+        decoding="async"
+        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+      />
       {safePosters.length > 1 && (
-        <div className="grid grid-cols-3 gap-1.5">
-          {safePosters.map((url, i) => (
-            <button
-              key={`${url}_${i}`}
-              type="button"
-              onClick={() => setIndex(i)}
-              className={`relative aspect-[4/3] overflow-hidden rounded-lg border-2 transition-all ${
-                i === currentIdx
-                  ? 'border-emerald-500 ring-1 ring-emerald-500/40'
-                  : 'border-transparent opacity-70 hover:opacity-100'
-              }`}
-            >
-              <img
-                src={resolveMediaUrl(url)}
-                alt={`Miniature ${i + 1}`}
-                loading="lazy"
-                className="w-full h-full object-cover"
+        <>
+          <button
+            type="button"
+            onClick={() => setIndex((prev) => (prev - 1 + safePosters.length) % safePosters.length)}
+            aria-label="Affiche précédente"
+            className="glass-icon-btn-dark absolute left-2.5 top-[40%] -translate-y-1/2 z-20 w-9 h-9"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIndex((prev) => (prev + 1) % safePosters.length)}
+            aria-label="Affiche suivante"
+            className="glass-icon-btn-dark absolute right-2.5 top-[40%] -translate-y-1/2 z-20 w-9 h-9"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+          <div className="absolute top-[60px] right-3 z-20 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-sm text-white text-[11px] font-mono-num pointer-events-none">
+            {currentIdx + 1}/{safePosters.length}
+          </div>
+          <div className="absolute top-[63px] left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/40 backdrop-blur-sm">
+            {safePosters.map((_, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => setIndex(i)}
+                aria-label={`Voir l'affiche ${i + 1}`}
+                className={`h-1.5 rounded-full transition-all ${
+                  i === currentIdx ? 'w-4 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/80'
+                }`}
               />
-            </button>
-          ))}
-        </div>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );
@@ -203,6 +180,8 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
   const [selectedCategory, setSelectedCategory] = useState<'all' | ServiceCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [serviceAccount, setServiceAccount] = useState<ServiceAccount | null>(null);
   const [editingService, setEditingService] = useState<ServiceListing | null>(null);
 
   // Form state
@@ -223,6 +202,26 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
   const citySuggestions = useMemo(() => getMajorMarketCities(), []);
 
   useEffect(() => {
+    if (!open || !firebaseUser?.uid || !firebaseUser.emailVerified) {
+      setServiceAccount(null);
+      return;
+    }
+    let cancelled = false;
+    getDoc(doc(db, 'serviceAccounts', firebaseUser.uid))
+      .then((snap) => {
+        if (!cancelled && snap.exists()) {
+          setServiceAccount(snap.data() as ServiceAccount);
+        }
+      })
+      .catch(() => {
+        // optional prefill
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, firebaseUser?.uid, firebaseUser?.emailVerified]);
+
+  useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -231,6 +230,8 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
         if (formOpen) {
           setFormOpen(false);
           setEditingService(null);
+        } else if (accountOpen) {
+          setAccountOpen(false);
         } else {
           onClose();
         }
@@ -241,7 +242,7 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, formOpen, onClose]);
+  }, [open, formOpen, accountOpen, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -322,9 +323,9 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
     setTitle('');
     setCategory('Maçonnerie');
     setDescription('');
-    setPhone(userProfile?.phone || '');
-    setCity(userProfile?.city || 'Dakar');
-    setQuartier(userProfile?.quartier || '');
+    setPhone(serviceAccount?.phone || userProfile?.phone || '');
+    setCity(serviceAccount?.city || userProfile?.city || 'Dakar');
+    setQuartier(serviceAccount?.quartier || userProfile?.quartier || '');
     setPosterUrls([]);
     setPosterUrlDraft('');
     setUploadPercent(0);
@@ -485,8 +486,10 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
       } else {
         const serviceId = sanitizeId(`svc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
         const ownerName =
-          clampStr(userProfile?.displayName || firebaseUser.displayName || 'Prestataire', 80) ||
-          'Prestataire';
+          clampStr(
+            serviceAccount?.name || userProfile?.displayName || firebaseUser.displayName || 'Prestataire',
+            80,
+          ) || 'Prestataire';
         const payload: Record<string, unknown> = {
           id: serviceId,
           ownerId: firebaseUser.uid,
@@ -578,21 +581,40 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!formOpen ? (
-              <button
-                type="button"
-                onClick={openCreateForm}
-                className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
-              >
-                <Plus className="w-4 h-4" />
-                <span className="hidden sm:inline">Publier un service</span>
-                <span className="sm:hidden">Ajouter</span>
-              </button>
+            {!formOpen && !accountOpen ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!firebaseUser) {
+                      setIsAuthModalOpen(true);
+                      notifyToast('Connectez-vous pour gérer votre compte services.', 'info');
+                      return;
+                    }
+                    setAccountOpen(true);
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+                >
+                  <UserCog className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Compte services</span>
+                  <span className="sm:hidden">Compte</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateForm}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span className="hidden sm:inline">Publier un service</span>
+                  <span className="sm:hidden">Ajouter</span>
+                </button>
+              </>
             ) : (
               <button
                 type="button"
                 onClick={() => {
                   setFormOpen(false);
+                  setAccountOpen(false);
                   resetForm();
                 }}
                 className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -614,7 +636,18 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-          {formOpen ? (
+          {accountOpen ? (
+            <div className="max-w-2xl mx-auto">
+              <ServiceAccountCard
+                onSaved={(acc) => {
+                  setServiceAccount(acc);
+                  setPhone(acc.phone);
+                  setQuartier(acc.quartier);
+                  if (acc.city) setCity(acc.city);
+                }}
+              />
+            </div>
+          ) : formOpen ? (
             <form onSubmit={handleSubmit} className="max-w-2xl mx-auto space-y-5">
               <div className="space-y-1">
                 <h3 className="text-base font-bold">
@@ -930,67 +963,84 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
                     return (
                       <article
                         key={svc.id}
-                        className="flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 overflow-hidden shadow-sm hover:shadow-md transition-shadow"
+                        className="relative flex flex-col h-full min-h-[380px] sm:min-h-[420px] bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden transition-transform hover:-translate-y-0.5"
                       >
-                        <div className="p-3 pb-0">
-                          <ServicePosterWindow posters={svc.posterUrls} title={svc.title} />
-                        </div>
-                        <div className="p-4 flex-1 flex flex-col gap-2.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-600/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
-                              <Icon className="w-3.5 h-3.5" />
-                              {svc.category}
-                            </span>
-                            {canManage && (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditForm(svc)}
-                                  aria-label="Modifier ce service"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(svc)}
-                                  aria-label="Supprimer ce service"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                          <h3 className="text-sm font-bold leading-snug line-clamp-2">{svc.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line line-clamp-4 flex-1">
-                            {svc.description}
-                          </p>
-
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1 pt-1 border-t border-slate-100 dark:border-slate-800">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {/* Provider Header */}
+                        <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 py-3 shrink-0 bg-gradient-to-b from-black/55 to-transparent pointer-events-none">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-full bg-emerald-600/85 border border-white/35 text-white flex items-center justify-center shrink-0 shadow-sm backdrop-blur-sm">
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-bold truncate text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
                                 {svc.ownerName}
+                              </p>
+                              <div className="text-[11px] flex items-center gap-1.5 truncate text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                                <span className="truncate">{svc.category}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">
+                                  {svc.quartier ? `${svc.quartier}, ` : ''}
+                                  {svc.city}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          {canManage && (
+                            <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
+                              <button
+                                type="button"
+                                onClick={() => openEditForm(svc)}
+                                aria-label="Modifier ce service"
+                                className="glass-icon-btn-dark h-8 w-8"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(svc)}
+                                aria-label="Supprimer ce service"
+                                className="glass-icon-btn-dark h-8 w-8 hover:!bg-rose-600/85"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Full-Bleed Poster Background */}
+                        <div className="absolute inset-0 w-full h-full z-0 bg-slate-950 overflow-hidden">
+                          <ServicePosterWindow posters={svc.posterUrls} title={svc.title} />
+                          <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none" />
+                        </div>
+
+                        {/* Transparent Overlay Content */}
+                        <div className="relative z-10 mt-auto p-4 pt-6 flex flex-col justify-end gap-2.5 pointer-events-none">
+                          <div className="space-y-1">
+                            <h3 className="text-sm sm:text-base font-bold leading-snug line-clamp-2 text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_10px_rgba(0,0,0,0.8)]">
+                              {svc.title}
+                            </h3>
+                            <p className="text-xs leading-relaxed line-clamp-2 text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_8px_rgba(0,0,0,0.75)]">
+                              {svc.description}
+                            </p>
+                            <div className="flex items-center gap-3 text-[11px] pt-0.5 text-white/85 [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
+                              <span className="inline-flex items-center gap-1 truncate">
+                                <MapPin className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+                                <span className="truncate">
+                                  {svc.quartier ? `${svc.quartier}, ` : ''}
+                                  {svc.city}
+                                </span>
                               </span>
                               <span className="inline-flex items-center gap-1 shrink-0">
                                 <Clock className="w-3 h-3" />
                                 {formatRelativeDate(svc.createdAt)}
                               </span>
                             </div>
-                            <div className="flex items-center gap-1 truncate">
-                              <MapPin className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                              <span className="truncate">
-                                {svc.quartier ? `${svc.quartier}, ` : ''}
-                                {svc.city}
-                              </span>
-                            </div>
                           </div>
 
-                          <div className="flex items-center gap-2 pt-1">
+                          <div className="flex items-center gap-2 pt-2.5 border-t border-white/25 pointer-events-auto">
                             <a
                               href={`tel:${safeTel}`}
-                              className="flex-1 min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                              className="flex-1 min-h-[38px] px-3 rounded-full bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 backdrop-blur-md border border-white/20 shadow-md transition-colors"
                             >
                               <Phone className="w-3.5 h-3.5" />
                               <span>Appeler</span>
@@ -998,11 +1048,11 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
                             <button
                               type="button"
                               onClick={() => handleCopyPhone(svc)}
-                              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5"
+                              className="glass-icon-btn-dark min-h-[38px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5"
                               title={svc.phone}
                             >
                               {copiedId === svc.id ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <Check className="w-3.5 h-3.5 text-emerald-300" />
                               ) : (
                                 <Copy className="w-3.5 h-3.5" />
                               )}

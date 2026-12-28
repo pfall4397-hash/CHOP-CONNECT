@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ShieldCheck,
   CheckCircle2,
-  Database,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
@@ -36,6 +35,8 @@ import {
   formatRelativeDate,
   formatXOF,
   getFriendlyErrorMessage,
+  isDemoProduct,
+  isDemoShop,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   PAYMENT_STATUS_LABELS,
@@ -77,7 +78,6 @@ export function AdminDashboard() {
     isAdmin,
     firebaseUser,
     commissionRate,
-    seedDemoCatalogInFirestore,
     notifyToast,
   } = useApp();
 
@@ -242,7 +242,9 @@ export function AdminDashboard() {
           const page = snap.docs.map((d) => d.data() as UserProfile);
           setAllUsers((prev) => (append ? [...prev, ...page] : page));
         } else if (col === 'shops') {
-          const page = snap.docs.map((d) => ({ ...(d.data() as Shop), id: d.id }));
+          const page = snap.docs
+            .map((d) => ({ ...(d.data() as Shop), id: d.id }))
+            .filter((s) => !isDemoShop(s));
           setAllShops((prev) => (append ? [...prev, ...page] : page));
         } else if (col === 'orders') {
           const page = snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id }));
@@ -254,16 +256,18 @@ export function AdminDashboard() {
           const page = snap.docs.map((d) => ({ ...(d.data() as RoleChangeRequest), id: d.id }));
           setAllRoleRequests((prev) => (append ? [...prev, ...page] : page));
         } else if (col === 'products') {
-          const page = snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              title: String(data.title || ''),
-              shopName: String(data.shopName || ''),
-              price: Number(data.price || 0),
-              stock: Number(data.stock || 0),
-            };
-          });
+          const page = snap.docs
+            .filter((d) => !isDemoProduct({ id: d.id, shopId: String(d.data().shopId || ''), ownerId: String(d.data().ownerId || '') }))
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                title: String(data.title || ''),
+                shopName: String(data.shopName || ''),
+                price: Number(data.price || 0),
+                stock: Number(data.stock || 0),
+              };
+            });
           setAllProducts((prev) => (append ? [...prev, ...page] : page));
         }
       } catch (err) {
@@ -540,17 +544,6 @@ export function AdminDashboard() {
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={async () => {
-              await seedDemoCatalogInFirestore();
-              await loadAdminData();
-            }}
-            className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <Database className="w-3.5 h-3.5 text-emerald-600" />
-            Synchroniser catalogue initial
-          </button>
           <button
             type="button"
             onClick={loadAdminData}

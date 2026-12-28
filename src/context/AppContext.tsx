@@ -43,7 +43,6 @@ import {
   OperationType,
 } from '../firebase';
 import { uploadToFreeCloudStorage } from '../utils/freeStorage';
-import { INITIAL_PRODUCTS, INITIAL_SHOPS } from '../data/catalogSeed';
 import type {
   CartItem,
   Conversation,
@@ -59,6 +58,10 @@ import type {
   UserRole,
 } from '../types/shopconnect';
 import {
+  DEFAULT_FREE_LAUNCH_MODE,
+  DEFAULT_WAVE_PAYMENTS_ENABLED,
+} from '../types/shopconnect';
+import {
   clampStr,
   DEFAULT_SHOP_PLACEHOLDER,
   DEMO_SHOP_IDS,
@@ -66,6 +69,8 @@ import {
   getApiUrl,
   getFriendlyErrorMessage,
   hasApiBackend,
+  isDemoProduct,
+  isDemoShop,
   sanitizeId,
 } from '../utils/format';
 import { useRealtimeSocket } from '../hooks/useRealtimeSocket';
@@ -187,8 +192,11 @@ interface AppContextValue {
   deleteStoredFile: (filename: string) => Promise<void>;
   toggleLikeProduct: (product: Product) => Promise<void>;
   toggleFollowShop: (shop: Shop) => Promise<void>;
-  seedDemoCatalogInFirestore: () => Promise<void>;
   commissionRate: number;
+  effectiveCommissionRate: number;
+  freeLaunchMode: boolean;
+  wavePaymentsEnabled: boolean;
+  updateLaunchSettings: (patch: { freeLaunchMode?: boolean; wavePaymentsEnabled?: boolean }) => Promise<void>;
   merchantSubscription: MerchantSubscriptionSummary | null;
   merchantSubscriptionLoading: boolean;
   merchantSubscriptionError: string | null;
@@ -274,7 +282,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem('shopconnect_cart');
-      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+      const parsed = saved ? (JSON.parse(saved) as CartItem[]) : [];
+      return Array.isArray(parsed) ? parsed.filter((item) => !isDemoProduct(item?.product)) : [];
     } catch {
       return [];
     }
@@ -307,6 +316,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [commissionRate, setCommissionRate] = useState(0.05);
+  const [freeLaunchMode, setFreeLaunchMode] = useState<boolean>(DEFAULT_FREE_LAUNCH_MODE);
+  const [wavePaymentsEnabled, setWavePaymentsEnabled] = useState<boolean>(DEFAULT_WAVE_PAYMENTS_ENABLED);
+  const effectiveCommissionRate = freeLaunchMode ? 0 : commissionRate;
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isAdminFlag, setIsAdminFlag] = useState(false);
   const [storedFiles, setStoredFiles] = useState<StoredMediaFile[]>([]);
@@ -689,16 +701,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return unsub;
   }, [syncAuthenticatedUser]);
 
-  // Auto-initialize / refresh 7-day free trial and subscription state for verified merchants
+  // Auto-initialize / refresh 7-day free trial and subscription state only when free launch mode is disabled
   useEffect(() => {
     if (!authReady || !firebaseUser || !firebaseUser.emailVerified || userProfile?.role !== 'merchant') {
       setMerchantSubscription(null);
       setMerchantSubscriptionError(null);
       return;
     }
+    if (freeLaunchMode) {
+      setMerchantSubscriptionError(null);
+      return;
+    }
     if (!hasApiBackend()) return;
     void refreshMerchantSubscription();
-  }, [authReady, firebaseUser, userProfile?.role, refreshMerchantSubscription]);
+  }, [authReady, firebaseUser, userProfile?.role, freeLaunchMode, refreshMerchantSubscription]);
 
   // Helper: attach an indexed snapshot query with automatic fallback if composite index isn't deployed yet
   const subscribeWithIndexFallback = useCallback(
@@ -855,10 +871,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       doc(db, 'platformSettings', 'global'),
       (snap) => {
         if (snap.exists()) {
-          const rate = Number(snap.data().commissionRate);
+          const data = snap.data();
+          const rate = Number(data.commissionRate);
           if (Number.isFinite(rate) && rate >= 0 && rate <= 0.3) {
             setCommissionRate(rate);
           }
+          setFreeLaunchMode(typeof data.freeLaunchMode === 'boolean' ? data.freeLaunchMode : DEFAULT_FREE_LAUNCH_MODE);
+          setWavePaymentsEnabled(typeof data.wavePaymentsEnabled === 'boolean' ? data.wavePaymentsEnabled : DEFAULT_WAVE_PAYMENTS_ENABLED);
+        } else {
+          setFreeLaunchMode(DEFAULT_FREE_LAUNCH_MODE);
+          setWavePaymentsEnabled(DEFAULT_WAVE_PAYMENTS_ENABLED);
         }
       },
       () => {},
@@ -995,23 +1017,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return Array.from(map.values());
   }, [publicProducts, extraProducts, myOwnProducts]);
 
-  // Merge Firestore catalog with initial showcase if Firestore has no docs yet
+  // Real Firestore catalog only (exclude mockup/demo accounts and products)
   const shops = useMemo(() => {
     const base = myOwnShop
       ? [myOwnShop, ...firestoreShops.filter((s) => s.id !== myOwnShop.id)]
       : firestoreShops;
-    if (base.length === 0) return INITIAL_SHOPS;
-    const ids = new Set(base.map((s) => s.id));
-    return [...base, ...INITIAL_SHOPS.filter((s) => !ids.has(s.id))];
+    return base.filter((s) => !isDemoShop(s));
   }, [firestoreShops, myOwnShop]);
 
   const products = useMemo(() => {
-    const sortedFs = [...firestoreProducts].sort(
-      (a, b) => getTimestampMs(b.createdAt || b.updatedAt) - getTimestampMs(a.createdAt || a.updatedAt),
-    );
-    if (sortedFs.length === 0) return INITIAL_PRODUCTS;
-    const ids = new Set(sortedFs.map((p) => p.id));
-    return [...sortedFs, ...INITIAL_PRODUCTS.filter((p) => !ids.has(p.id))];
+    return firestoreProducts
+      .filter((p) => !isDemoProduct(p))
+      .sort((a, b) => getTimestampMs(b.createdAt || b.updatedAt) - getTimestampMs(a.createdAt || a.updatedAt));
   }, [firestoreProducts]);
 
   const firestoreProductIds = useMemo(
@@ -2377,45 +2394,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, userProfile, notifyToast],
   );
 
-  const seedDemoCatalogInFirestore = useCallback(async () => {
-    if (!firebaseUser || !isAdminFlag) return;
-    const settingsRef = doc(db, 'platformSettings', 'global');
-    try {
-      const settingsSnap = await getDoc(settingsRef);
-      if (settingsSnap.exists() && settingsSnap.data().seeded === true) {
-        notifyToast('Le catalogue initial est déjà synchronisé dans Firestore.', 'info');
+  const updateLaunchSettings = useCallback(
+    async (patch: { freeLaunchMode?: boolean; wavePaymentsEnabled?: boolean }) => {
+      if (!firebaseUser || !isAdminFlag) {
+        notifyToast('Action réservée à l’administrateur.', 'error');
         return;
       }
-      const batch = writeBatch(db);
-      for (const shop of INITIAL_SHOPS) {
-        batch.set(doc(db, 'shops', shop.id), {
-          ...shop,
-          ownerId: firebaseUser.uid,
-          createdAt: serverTimestamp(),
+      const settingsRef = doc(db, 'platformSettings', 'global');
+      const snap = await getDoc(settingsRef);
+      const existing = snap.exists() ? snap.data() : {};
+      const nextRate =
+        typeof existing.commissionRate === 'number' &&
+        existing.commissionRate >= 0 &&
+        existing.commissionRate <= 0.3
+          ? existing.commissionRate
+          : commissionRate;
+      const nextFree =
+        typeof patch.freeLaunchMode === 'boolean'
+          ? patch.freeLaunchMode
+          : typeof existing.freeLaunchMode === 'boolean'
+            ? existing.freeLaunchMode
+            : DEFAULT_FREE_LAUNCH_MODE;
+      const nextWave =
+        typeof patch.wavePaymentsEnabled === 'boolean'
+          ? patch.wavePaymentsEnabled
+          : typeof existing.wavePaymentsEnabled === 'boolean'
+            ? existing.wavePaymentsEnabled
+            : DEFAULT_WAVE_PAYMENTS_ENABLED;
+
+      await setDoc(
+        settingsRef,
+        {
+          commissionRate: nextRate,
+          freeLaunchMode: nextFree,
+          wavePaymentsEnabled: nextWave,
+          ...(typeof existing.subscriptionAmountXof === 'number'
+            ? { subscriptionAmountXof: existing.subscriptionAmountXof }
+            : {}),
+          ...(typeof existing.seeded === 'boolean' ? { seeded: existing.seeded } : {}),
+          updatedBy: firebaseUser.uid,
           updatedAt: serverTimestamp(),
-        });
-      }
-      for (const prod of INITIAL_PRODUCTS) {
-        batch.set(doc(db, 'products', prod.id), {
-          ...prod,
-          ownerId: firebaseUser.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      batch.set(settingsRef, {
-        commissionRate,
-        seeded: true,
-        updatedBy: firebaseUser.uid,
-        updatedAt: serverTimestamp(),
-      });
-      await batch.commit();
-      notifyToast('Catalogue initial importé dans Firestore (9 documents).', 'success');
-    } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Impossible de synchroniser le catalogue initial.'), 'error');
-      logFirestoreError(err, OperationType.WRITE, 'platformSettings/global');
-    }
-  }, [firebaseUser, isAdminFlag, commissionRate, notifyToast]);
+        },
+        { merge: true },
+      );
+      setFreeLaunchMode(nextFree);
+      setWavePaymentsEnabled(nextWave);
+    },
+    [firebaseUser, isAdminFlag, commissionRate, notifyToast],
+  );
 
   const value: AppContextValue = {
     authReady,
@@ -2481,8 +2507,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     deleteStoredFile,
     toggleLikeProduct,
     toggleFollowShop,
-    seedDemoCatalogInFirestore,
     commissionRate,
+    effectiveCommissionRate,
+    freeLaunchMode,
+    wavePaymentsEnabled,
+    updateLaunchSettings,
     merchantSubscription,
     merchantSubscriptionLoading,
     merchantSubscriptionError,

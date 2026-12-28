@@ -65,7 +65,7 @@ function MainShell() {
   const lastScrollYRef = useRef(0);
 
   useEffect(() => {
-    setMobileNavVisible(true);
+    setMobileNavVisible(activeTab !== 'messages');
     lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
   }, [activeTab]);
 
@@ -95,7 +95,7 @@ function MainShell() {
 
   useEffect(() => {
     if (activeTab === 'messages') {
-      setMobileNavVisible(true);
+      setMobileNavVisible(false);
       return;
     }
     const handleScroll = () => {
@@ -209,7 +209,13 @@ function MainShell() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full min-w-0 overflow-x-clip px-3 sm:px-5 lg:px-6 py-4 sm:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:pb-10">
+      <main
+        className={`flex-1 w-full min-w-0 overflow-x-clip ${
+          activeTab === 'messages'
+            ? 'p-0 md:px-5 lg:px-6 md:py-6 md:pb-10'
+            : 'px-3 sm:px-5 lg:px-6 py-4 sm:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:pb-10'
+        }`}
+      >
         {activeTab === 'accueil' && <HomeFeedView />}
         {activeTab === 'recherche' && <SearchView />}
         {activeTab === 'publier' && <PublishView />}
@@ -228,12 +234,17 @@ function MainShell() {
       {/* Mobile Floating Liquid Glass Navigation */}
       <nav
         aria-label="Navigation mobile"
+        aria-hidden={!mobileNavVisible}
         className={`md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-[calc(0.65rem+env(safe-area-inset-bottom,0px))] pt-2 pointer-events-none flex items-center justify-center gap-2.5 transition-transform duration-300 ease-out will-change-transform ${
           mobileNavVisible ? 'translate-y-0' : 'translate-y-[140%]'
         }`}
       >
         {/* Center floating Liquid Glass capsule bar */}
-        <div className="pointer-events-auto glass-pill flex-1 max-w-[260px] p-1 flex items-center justify-between gap-0.5">
+        <div
+          className={`glass-pill flex-1 max-w-[260px] p-1 flex items-center justify-between gap-0.5 ${
+            mobileNavVisible ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
           {visibleMobileNavTabs
             .filter((tab) => tab.id !== 'publier')
             .map((tab) => {
@@ -264,7 +275,9 @@ function MainShell() {
             type="button"
             onClick={() => setActiveTab('publier')}
             aria-label="Publier"
-            className={`pointer-events-auto glass-icon-btn h-12 w-12 ${
+            className={`glass-icon-btn h-12 w-12 ${
+              mobileNavVisible ? 'pointer-events-auto' : 'pointer-events-none'
+            } ${
               activeTab === 'publier' ? 'glass-icon-btn-active' : ''
             }`}
           >
@@ -275,7 +288,9 @@ function MainShell() {
             type="button"
             onClick={() => (canBuy ? setIsCartOpen(true) : setActiveTab('profil'))}
             aria-label={canBuy ? 'Ouvrir le panier' : 'Profil'}
-            className="pointer-events-auto glass-icon-btn relative h-12 w-12"
+            className={`glass-icon-btn relative h-12 w-12 ${
+              mobileNavVisible ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
           >
             {canBuy ? <ShoppingBag className="w-[20px] h-[20px]" /> : <User className="w-[20px] h-[20px]" />}
             {canBuy && totalCartQty > 0 && (

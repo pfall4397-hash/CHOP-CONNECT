@@ -70,6 +70,8 @@ import { MerchantDashboard } from './MerchantDashboard';
 import { SubscriptionView } from './SubscriptionView';
 import { AdminDashboard } from './AdminDashboard';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
+import { ServiceAccountCard } from './ServiceAccountCard';
+import { ShopSettingsCard } from './ShopSettingsCard';
 import type { GeoCoords } from './ClientLocationQrCard';
 import {
   isAppleDevice,
@@ -111,6 +113,7 @@ export function ProfileView() {
     setSelectedShopView,
     notifyToast,
     merchantSubscription,
+    freeLaunchMode,
     profileSubTabRequest,
     clearProfileSubTabRequest,
     notificationPermission,
@@ -855,9 +858,12 @@ export function ProfileView() {
         </section>
       )}
 
-      {/* Sub-Tabs with mobile swipe hint */}
-      <div className="space-y-1.5" data-no-swipe="true">
-        <div className="flex items-center overflow-x-auto no-scrollbar pb-1">
+      {/* Sticky Sub-Tabs that follow page scroll */}
+      <div
+        className="sticky top-14 md:top-16 z-20 -mx-3 sm:-mx-5 lg:-mx-6 px-3 sm:px-5 lg:px-6 py-2 bg-slate-50/85 dark:bg-slate-950/85 backdrop-blur-xl border-b border-slate-200/60 dark:border-slate-800/60 space-y-1.5"
+        data-no-swipe="true"
+      >
+        <div className="flex items-center overflow-x-auto no-scrollbar pb-0.5">
           <div className="glass-pill inline-flex items-center gap-1 p-1 shrink-0">
             <button
               type="button"
@@ -912,14 +918,14 @@ export function ProfileView() {
                 className={`glass-pill-item inline-flex items-center gap-2 px-4 py-2 text-xs whitespace-nowrap ${
                   subTab === 'subscription'
                     ? 'bg-emerald-600 text-white font-bold'
-                    : merchantSubscription?.access && !merchantSubscription.access.allowed
+                    : !freeLaunchMode && merchantSubscription?.access && !merchantSubscription.access.allowed
                       ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 font-semibold'
                       : 'font-medium text-slate-600 dark:text-slate-200/85 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <CreditCard className="w-4 h-4" />
-                Mon abonnement
-                {merchantSubscription?.access?.state === 'trial_active' && (
+                {freeLaunchMode ? 'Gratuit (Lancement)' : 'Mon abonnement'}
+                {!freeLaunchMode && merchantSubscription?.access?.state === 'trial_active' && (
                   <span className="font-mono-num text-[11px] opacity-80">
                     (Essai {merchantSubscription.access.daysRemaining}j)
                   </span>
@@ -1800,10 +1806,11 @@ export function ProfileView() {
       )}
 
       {subTab === 'account' && (
-        <form
-          onSubmit={handleSaveProfile}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-2xl space-y-4"
-        >
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSaveProfile}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 max-w-2xl space-y-4"
+          >
           <h3 className="text-base font-bold">Informations personnelles</h3>
           <div className="flex flex-wrap items-center gap-4 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
             {accountPhotoUrl ? (
@@ -2010,7 +2017,9 @@ export function ProfileView() {
             <Check className="w-4 h-4" />
             Enregistrer mes informations
           </button>
-        </form>
+          </form>
+          <ServiceAccountCard />
+        </div>
       )}
 
       {subTab === 'settings' && (
@@ -2253,6 +2262,8 @@ export function ProfileView() {
               </div>
             )}
           </section>
+
+          <ShopSettingsCard />
 
           {isAdmin && (
             <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">

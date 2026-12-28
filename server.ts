@@ -409,6 +409,24 @@ async function getConfiguredSubscriptionPrice(db: Firestore): Promise<number> {
   return DEFAULT_SUBSCRIPTION_AMOUNT_XOF;
 }
 
+async function getLaunchSettings(
+  db: Firestore,
+): Promise<{ freeLaunchMode: boolean; wavePaymentsEnabled: boolean }> {
+  try {
+    const snap = await db.collection('platformSettings').doc('global').get();
+    if (snap.exists) {
+      const data = snap.data() || {};
+      return {
+        freeLaunchMode: typeof data.freeLaunchMode === 'boolean' ? data.freeLaunchMode : true,
+        wavePaymentsEnabled: typeof data.wavePaymentsEnabled === 'boolean' ? data.wavePaymentsEnabled : false,
+      };
+    }
+  } catch {
+    // Default safely to free launch mode with Wave disabled
+  }
+  return { freeLaunchMode: true, wavePaymentsEnabled: false };
+}
+
 async function setMerchantShopsActive(db: Firestore, merchantId: string, isActive: boolean) {
   const shopsSnap = await db.collection('shops').where('ownerId', '==', merchantId).get();
   if (shopsSnap.empty) return;
@@ -526,6 +544,11 @@ async function ensureMerchantTrial(
 }
 
 async function syncMerchantExpiry(db: Firestore, merchantId: string, data: DocumentData): Promise<DocumentData> {
+  const launch = await getLaunchSettings(db);
+  if (launch.freeLaunchMode) {
+    // Never deactivate shops or enforce expiry while free launch mode is active
+    return data;
+  }
   const nowMs = Date.now();
   const status = typeof data.status === 'string' ? data.status : 'pending';
   const trialStatus = typeof data.trialStatus === 'string' ? data.trialStatus : 'none';
@@ -1287,8 +1310,11 @@ app.post('/api/payments/initiate', async (req: Request, res: Response) => {
     ? 'Paiement à la livraison'
     : (maskedPhone || 'Wave Business');
 
-  // Official Wave Business Checkout API when WAVE_API_KEY is configured
-  if (method === 'wave' && process.env.WAVE_API_KEY) {
+  // Official Wave Business Checkout API when enabled by admin and WAVE_API_KEY is configured
+  const launchSettings = adminDb
+    ? await getLaunchSettings(adminDb)
+    : { freeLaunchMode: true, wavePaymentsEnabled: false };
+  if (method === 'wave' && launchSettings.wavePaymentsEnabled && process.env.WAVE_API_KEY) {
     try {
       const waveResp = await fetch('https://api.wave.com/v1/checkout/sessions', {
         method: 'POST',
@@ -1481,6 +1507,15 @@ app.get('/api/subscriptions/history', async (req: Request, res: Response) => {
 app.post('/api/subscriptions/wave/checkout', async (req: Request, res: Response) => {
   const ctx = await requireMerchantCaller(req, res);
   if (!ctx) return;
+
+  const launch = await getLaunchSettings(ctx.db);
+  if (launch.freeLaunchMode || !launch.wavePaymentsEnabled) {
+    res.status(403).json({
+      error:
+        'CHOP-CONNECT est en phase de lancement entièrement gratuite : aucun abonnement ni paiement Wave Business n’est requis.',
+    });
+    return;
+  }
 
   const waveApiKey = cleanEnvValue(process.env.WAVE_API_KEY);
   if (!waveApiKey) {
@@ -1966,6 +2001,10 @@ app.post('/api/admin/subscriptions/price', async (req: Request, res: Response) =
 
 async function runSubscriptionRemindersAndExpiry() {
   if (!adminDb) return;
+  const launch = await getLaunchSettings(adminDb);
+  if (launch.freeLaunchMode) {
+    return;
+  }
   try {
     const snap = await adminDb.collection('merchantSubscriptions').limit(500).get();
     const nowMs = Date.now();

@@ -356,9 +356,11 @@ service cloud.firestore {
 
     function isValidPlatformSettings(data) {
       return data.keys().hasAll(['commissionRate', 'updatedAt'])
-        && data.keys().hasOnly(['commissionRate', 'subscriptionAmountXof', 'seeded', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['commissionRate', 'subscriptionAmountXof', 'freeLaunchMode', 'wavePaymentsEnabled', 'seeded', 'updatedBy', 'updatedAt'])
         && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 0.30
         && (!('subscriptionAmountXof' in data) || (data.subscriptionAmountXof is number && data.subscriptionAmountXof >= 100 && data.subscriptionAmountXof <= 1000000))
+        && (!('freeLaunchMode' in data) || data.freeLaunchMode is bool)
+        && (!('wavePaymentsEnabled' in data) || data.wavePaymentsEnabled is bool)
         && (!('seeded' in data) || data.seeded is bool)
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
         && data.updatedAt is timestamp;
@@ -529,6 +531,18 @@ service cloud.firestore {
         && (!('openingHours' in data) || (data.openingHours is string && data.openingHours.size() <= 100))
         && data.isActive is bool
         && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceAccount(data) {
+      return data.keys().hasAll(['uid', 'name', 'phone', 'quartier', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'phone', 'quartier', 'city', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 30
+        && data.quartier is string && data.quartier.size() >= 1 && data.quartier.size() <= 80
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1313,6 +1327,32 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(storeId);
+    }
+
+    // Service Accounts (Compte services : nom, téléphone, quartier) — Owner/Admin PII protected
+    match /serviceAccounts/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isActiveAccount()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidServiceAccount(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isActiveAccount()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidServiceAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn()
+        && isActiveAccount()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin());
     }
   }
 }

@@ -70,6 +70,7 @@ export function PublishView() {
     merchantSubscriptionLoading,
     merchantSubscriptionError,
     refreshMerchantSubscription,
+    freeLaunchMode,
     openSubscriptionTab,
     notifyToast,
   } = useApp();
@@ -87,12 +88,14 @@ export function PublishView() {
   );
 
   const isSubscriptionBlocked =
+    !freeLaunchMode &&
     userProfile?.role === 'merchant' &&
     !isAdmin &&
     Boolean(merchantSubscription?.access) &&
     merchantSubscription?.access?.allowed === false;
 
   const isSubscriptionUnavailable =
+    !freeLaunchMode &&
     userProfile?.role === 'merchant' &&
     !isAdmin &&
     !merchantSubscription?.access;
@@ -332,7 +335,7 @@ export function PublishView() {
   const startVideoRecording = async () => {
     if (!videoUnlock.unlocked) {
       notifyToast(
-        `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+        `Publication vidéo verrouillée : atteignez ${videoUnlock.minLikes} « J’aime » et ${videoUnlock.minClients} clients.`,
         'info',
       );
       return;
@@ -514,7 +517,7 @@ export function PublishView() {
 
     if (expected === 'video' && !videoUnlock.unlocked) {
       notifyToast(
-        `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+        `Publication vidéo verrouillée : atteignez ${videoUnlock.minLikes} « J’aime » et ${videoUnlock.minClients} clients.`,
         'info',
       );
       return;
@@ -559,7 +562,7 @@ export function PublishView() {
     if (isVideoLink) {
       if (!videoUnlock.unlocked) {
         notifyToast(
-          `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+          `Publication vidéo verrouillée : atteignez ${videoUnlock.minLikes} « J’aime » et ${videoUnlock.minClients} clients.`,
           'info',
         );
         return;
@@ -652,7 +655,7 @@ export function PublishView() {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err || '');
       const isPermDenied = rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions');
-      if (isPermDenied && userProfile?.role === 'merchant' && !isAdmin) {
+      if (isPermDenied && userProfile?.role === 'merchant' && !isAdmin && !freeLaunchMode) {
         notifyToast(
           'Création refusée par Firestore : votre abonnement ou essai gratuit de 7 jours n’est pas actif sur le serveur (merchantSubscriptions).',
           'error',
@@ -727,7 +730,7 @@ export function PublishView() {
       const unchangedVideo = Boolean(existingProd && existingProd.videoUrl === cleanVideoUrl);
       if (!unchangedVideo) {
         notifyToast(
-          `Publication vidéo verrouillée : atteignez ${videoUnlock.minClients} clients ou ${videoUnlock.minLikes} « J’aime ».`,
+          `Publication vidéo verrouillée : atteignez ${videoUnlock.minLikes} « J’aime » et ${videoUnlock.minClients} clients.`,
           'error',
         );
         return;
@@ -1278,7 +1281,7 @@ export function PublishView() {
                 type="button"
                 onClick={() =>
                   notifyToast(
-                    `Débloquez la vidéo avec ${videoUnlock.minClients} clients (${videoUnlock.uniqueCustomers}/${videoUnlock.minClients}) ou ${videoUnlock.minLikes} « J’aime » (${videoUnlock.totalLikes}/${videoUnlock.minLikes}).`,
+                    `Débloquez la vidéo avec ${videoUnlock.minLikes} « J’aime » (${videoUnlock.totalLikes}/${videoUnlock.minLikes}) et ${videoUnlock.minClients} clients (${videoUnlock.uniqueCustomers}/${videoUnlock.minClients}).`,
                     'info',
                   )
                 }
@@ -1309,7 +1312,7 @@ export function PublishView() {
               </span>
               {!videoUnlock.unlocked && (
                 <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                  1 condition suffit
+                  2 conditions requises
                 </span>
               )}
             </div>

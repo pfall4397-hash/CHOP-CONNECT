@@ -167,6 +167,31 @@ export const DEMO_SHOP_IDS = new Set([
   'shop_gorée_artisanat',
 ]);
 
+export const DEMO_PRODUCT_IDS = new Set([
+  'prod_surchemise_wax_01',
+  'prod_pack_audio_watch_02',
+  'prod_duo_karite_baobab_03',
+  'prod_trio_paniers_cuir_04',
+  'prod_coffret_manjak_05',
+]);
+
+export function isDemoShop(shop: { id?: string; ownerId?: string } | null | undefined): boolean {
+  if (!shop) return false;
+  if (shop.id && DEMO_SHOP_IDS.has(shop.id)) return true;
+  if (shop.ownerId && shop.ownerId.startsWith('demo_merchant_')) return true;
+  return false;
+}
+
+export function isDemoProduct(
+  product: { id?: string; shopId?: string; ownerId?: string } | null | undefined,
+): boolean {
+  if (!product) return false;
+  if (product.id && DEMO_PRODUCT_IDS.has(product.id)) return true;
+  if (product.shopId && DEMO_SHOP_IDS.has(product.shopId)) return true;
+  if (product.ownerId && product.ownerId.startsWith('demo_merchant_')) return true;
+  return false;
+}
+
 export function resolveShopAvatarUrl(
   shop: { id: string; ownerId: string; logoUrl?: string } | undefined,
   currentUid?: string | null,

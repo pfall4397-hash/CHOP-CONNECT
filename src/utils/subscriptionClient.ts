@@ -577,6 +577,8 @@ export async function updateAdminSubscriptionPriceClient(
     {
       commissionRate,
       subscriptionAmountXof: nextPrice,
+      ...(typeof existing.freeLaunchMode === 'boolean' ? { freeLaunchMode: existing.freeLaunchMode } : {}),
+      ...(typeof existing.wavePaymentsEnabled === 'boolean' ? { wavePaymentsEnabled: existing.wavePaymentsEnabled } : {}),
       seeded: Boolean(existing.seeded),
       updatedBy: params.adminId,
       updatedAt: serverTimestamp(),

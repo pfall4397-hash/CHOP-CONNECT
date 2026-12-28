@@ -50,11 +50,12 @@ function fmtDateTime(val?: string | null): string {
 }
 
 export function AdminSubscriptionsPanel() {
-  const { firebaseUser, notifyToast } = useApp();
+  const { firebaseUser, freeLaunchMode, wavePaymentsEnabled, updateLaunchSettings, notifyToast } = useApp();
   const [data, setData] = useState<AdminSubsPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmSwitch, setConfirmSwitch] = useState<'disable_free' | 'enable_wave' | null>(null);
   const [priceDraft, setPriceDraft] = useState('5000');
   const [priceNote, setPriceNote] = useState('');
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
@@ -153,6 +154,144 @@ export function AdminSubscriptionsPanel() {
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           Actualiser
         </button>
+      </div>
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Mode lancement gratuit & Intégration Wave Business
+            </h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Tant que le mode lancement gratuit est actif, aucun abonnement ni frais plateforme n’est demandé et aucune boutique n’est bloquée.
+            </p>
+          </div>
+          <span
+            className={`text-xs font-bold px-3 py-1.5 rounded-xl border ${
+              freeLaunchMode
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300'
+            }`}
+          >
+            {freeLaunchMode ? 'Phase gratuite active' : 'Mode abonnements actif'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Accès 100 % gratuit (Lancement)
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {freeLaunchMode
+                  ? 'Activé : aucune obligation de paiement.'
+                  : 'Désactivé : les abonnements commerçants s’appliquent.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busyId === 'launch'}
+              onClick={async () => {
+                if (freeLaunchMode) {
+                  setConfirmSwitch('disable_free');
+                  return;
+                }
+                setBusyId('launch');
+                try {
+                  await updateLaunchSettings({ freeLaunchMode: true });
+                  notifyToast('Mode lancement gratuit réactivé pour tous.', 'success');
+                } catch (err) {
+                  notifyToast(getFriendlyErrorMessage(err, 'Impossible de modifier le mode.'), 'error');
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
+            >
+              {freeLaunchMode ? 'Quitter le mode gratuit' : 'Activer le mode gratuit'}
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Paiement en ligne Wave Business
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {wavePaymentsEnabled
+                  ? 'Activé : sessions Wave autorisées.'
+                  : 'En attente : code conservé, paiements désactivés.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busyId === 'wave'}
+              onClick={async () => {
+                if (!wavePaymentsEnabled) {
+                  setConfirmSwitch('enable_wave');
+                  return;
+                }
+                setBusyId('wave');
+                try {
+                  await updateLaunchSettings({ wavePaymentsEnabled: false });
+                  notifyToast('Paiements Wave Business mis en pause.', 'info');
+                } catch (err) {
+                  notifyToast(getFriendlyErrorMessage(err, 'Impossible de modifier Wave.'), 'error');
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
+            >
+              {wavePaymentsEnabled ? 'Désactiver Wave' : 'Préparer / Activer Wave'}
+            </button>
+          </div>
+        </div>
+
+        {confirmSwitch && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+            <p className="leading-relaxed">
+              {confirmSwitch === 'disable_free'
+                ? 'Confirmer la fin du mode entièrement gratuit ? Les règles d’abonnement redeviendront actives pour les commerçants.'
+                : 'Confirmer l’activation des sessions de paiement Wave Business (si WAVE_API_KEY est configurée sur Render) ?'}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmSwitch(null)}
+                className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 font-semibold"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={busyId === 'confirm'}
+                onClick={async () => {
+                  const target = confirmSwitch;
+                  setBusyId('confirm');
+                  try {
+                    if (target === 'disable_free') {
+                      await updateLaunchSettings({ freeLaunchMode: false });
+                      notifyToast('Mode abonnements réactivé.', 'info');
+                    } else {
+                      await updateLaunchSettings({ wavePaymentsEnabled: true });
+                      notifyToast('Intégration Wave Business autorisée.', 'success');
+                    }
+                    setConfirmSwitch(null);
+                  } catch (err) {
+                    notifyToast(getFriendlyErrorMessage(err, 'Action impossible.'), 'error');
+                  } finally {
+                    setBusyId(null);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold disabled:opacity-50"
+              >
+                Confirmer
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {errorMsg && (

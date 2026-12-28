@@ -353,6 +353,19 @@ export interface MerchantSubscriptionSummary {
   waveConfigured: boolean;
 }
 
+export interface PlatformSettings {
+  commissionRate: number;
+  subscriptionAmountXof?: number;
+  freeLaunchMode?: boolean;
+  wavePaymentsEnabled?: boolean;
+  seeded?: boolean;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_FREE_LAUNCH_MODE = true;
+export const DEFAULT_WAVE_PAYMENTS_ENABLED = false;
+
 export type ServiceCategory =
   | 'Maçonnerie'
   | 'Plomberie'
@@ -384,6 +397,16 @@ export interface ServiceListing {
   quartier?: string;
   posterUrls: string[];
   isActive: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ServiceAccount {
+  uid: string;
+  name: string;
+  phone: string;
+  quartier: string;
+  city?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

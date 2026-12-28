@@ -753,46 +753,12 @@ export function GrandesBoutiquesModal({ open, onClose }: GrandesBoutiquesModalPr
                     return (
                       <article
                         key={st.id}
-                        className="flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 overflow-hidden shadow-sm hover:shadow-md transition-shadow"
+                        className="relative flex flex-col h-full min-h-[380px] sm:min-h-[420px] bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden transition-transform hover:-translate-y-0.5"
                       >
-                        <div className="relative h-36 bg-gradient-to-br from-amber-500/25 via-orange-500/15 to-slate-900/30 overflow-hidden">
-                          {st.bannerUrl && (
-                            <img
-                              src={resolveMediaUrl(st.bannerUrl)}
-                              alt={st.name}
-                              loading="lazy"
-                              className="w-full h-full object-cover"
-                            />
-                          )}
-                          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-black tracking-wide shadow">
-                            <ShieldCheck className="w-3 h-3" />
-                            LGB
-                          </span>
-                          {isAdmin && (
-                            <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openEditForm(st)}
-                                aria-label="Modifier la boutique"
-                                className="h-7 w-7 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center backdrop-blur-sm"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(st)}
-                                aria-label="Supprimer la boutique"
-                                className="h-7 w-7 rounded-full bg-rose-600/85 hover:bg-rose-600 text-white flex items-center justify-center backdrop-blur-sm"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="px-4 pb-4 flex-1 flex flex-col gap-2.5">
-                          <div className="-mt-7 relative z-10 flex items-end gap-3">
-                            <div className="h-14 w-14 rounded-2xl border-2 border-white dark:border-slate-900 bg-white dark:bg-slate-800 shadow-md overflow-hidden flex items-center justify-center shrink-0">
+                        {/* Store Header */}
+                        <div className="relative z-10 flex items-center justify-between gap-2 px-3.5 py-3 shrink-0 bg-gradient-to-b from-black/55 to-transparent pointer-events-none">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-full border border-white/40 bg-white dark:bg-slate-800 shadow-sm overflow-hidden flex items-center justify-center shrink-0">
                               {st.logoUrl ? (
                                 <img
                                   src={resolveMediaUrl(st.logoUrl)}
@@ -800,45 +766,89 @@ export function GrandesBoutiquesModal({ open, onClose }: GrandesBoutiquesModalPr
                                   className="w-full h-full object-cover"
                                 />
                               ) : (
-                                <span className="font-display text-sm font-black text-amber-600">
+                                <span className="font-display text-xs font-black text-amber-600">
                                   {initials || 'LG'}
                                 </span>
                               )}
                             </div>
-                            <div className="min-w-0 pb-0.5">
-                              <h3 className="text-sm font-extrabold truncate">{st.name}</h3>
-                              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 truncate">
-                                {st.category}
-                              </p>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <h3 className="text-xs sm:text-sm font-bold truncate text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                                  {st.name}
+                                </h3>
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-amber-400 drop-shadow-sm" />
+                              </div>
+                              <div className="text-[11px] flex items-center gap-1.5 truncate text-white/90 [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                                <span className="truncate">{st.category}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">{st.city}</span>
+                              </div>
                             </div>
                           </div>
-
-                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3 flex-1">
-                            {st.description}
-                          </p>
-
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800">
-                            <div className="flex items-center gap-1.5 truncate">
-                              <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              <span className="truncate">
-                                {st.address ? `${st.address} · ` : ''}
-                                {st.city}
-                              </span>
+                          {isAdmin && (
+                            <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
+                              <button
+                                type="button"
+                                onClick={() => openEditForm(st)}
+                                aria-label="Modifier la boutique"
+                                className="glass-icon-btn-dark h-8 w-8"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(st)}
+                                aria-label="Supprimer la boutique"
+                                className="glass-icon-btn-dark h-8 w-8 hover:!bg-rose-600/85"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
-                            {st.openingHours && (
-                              <div className="flex items-center gap-1.5 truncate">
-                                <Clock className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">{st.openingHours}</span>
-                              </div>
-                            )}
+                          )}
+                        </div>
+
+                        {/* Full-Bleed Banner Background */}
+                        <div className="absolute inset-0 w-full h-full z-0 bg-gradient-to-br from-amber-900 via-slate-900 to-slate-950 overflow-hidden">
+                          {st.bannerUrl && (
+                            <img
+                              src={resolveMediaUrl(st.bannerUrl)}
+                              alt={st.name}
+                              loading="lazy"
+                              className="w-full h-full object-cover transition-transform duration-300 hover:scale-[1.02]"
+                            />
+                          )}
+                          <div className="absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none" />
+                        </div>
+
+                        {/* Transparent Overlay Content */}
+                        <div className="relative z-10 mt-auto p-4 pt-6 flex flex-col justify-end gap-2.5 pointer-events-none">
+                          <div className="space-y-1">
+                            <p className="text-xs sm:text-sm leading-relaxed line-clamp-3 text-white/95 [text-shadow:0_1px_3px_rgba(0,0,0,0.95),0_2px_8px_rgba(0,0,0,0.75)]">
+                              {st.description}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] pt-0.5 text-white/85 [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
+                              <span className="inline-flex items-center gap-1 truncate max-w-full">
+                                <MapPin className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                <span className="truncate">
+                                  {st.address ? `${st.address} · ` : ''}
+                                  {st.city}
+                                </span>
+                              </span>
+                              {st.openingHours && (
+                                <span className="inline-flex items-center gap-1 truncate max-w-full">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">{st.openingHours}</span>
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           {(safeTel || isSafeExternalUrl(st.websiteUrl)) && (
-                            <div className="flex items-center gap-2 pt-1">
+                            <div className="flex items-center gap-2 pt-2.5 border-t border-white/25 pointer-events-auto">
                               {safeTel && (
                                 <a
                                   href={`tel:${safeTel}`}
-                                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                                  className="flex-1 min-h-[38px] px-3 rounded-full bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 backdrop-blur-md border border-white/20 shadow-md transition-colors"
                                 >
                                   <Phone className="w-3.5 h-3.5" />
                                   <span>Appeler</span>
@@ -849,11 +859,11 @@ export function GrandesBoutiquesModal({ open, onClose }: GrandesBoutiquesModalPr
                                   href={st.websiteUrl!.trim()}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="flex-1 min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                                  className="glass-icon-btn-dark flex-1 min-h-[38px] px-3 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                                 >
                                   <Globe className="w-3.5 h-3.5" />
                                   <span>Site web</span>
-                                  <ExternalLink className="w-3 h-3 opacity-70" />
+                                  <ExternalLink className="w-3 h-3 opacity-80" />
                                 </a>
                               )}
                             </div>

@@ -91,6 +91,8 @@ export function SubscriptionView() {
     merchantSubscriptionLoading,
     merchantSubscriptionError,
     refreshMerchantSubscription,
+    freeLaunchMode,
+    wavePaymentsEnabled,
     notifyToast,
   } = useApp();
 
@@ -119,9 +121,11 @@ export function SubscriptionView() {
   }, [firebaseUser, userProfile?.role]);
 
   useEffect(() => {
-    void refreshMerchantSubscription();
+    if (!freeLaunchMode) {
+      void refreshMerchantSubscription();
+    }
     void loadHistory();
-  }, [refreshMerchantSubscription, loadHistory]);
+  }, [freeLaunchMode, refreshMerchantSubscription, loadHistory]);
 
   // Verify payment strictly server-side on Wave redirect return (never trust success_url alone)
   useEffect(() => {
@@ -218,6 +222,10 @@ export function SubscriptionView() {
 
   const handleStartCheckout = async () => {
     if (!firebaseUser) return;
+    if (freeLaunchMode || !wavePaymentsEnabled) {
+      notifyToast('CHOP-CONNECT est actuellement en mode entièrement gratuit : aucun paiement n’est requis.', 'info');
+      return;
+    }
     if (!firebaseUser.emailVerified) {
       notifyToast('Veuillez vérifier votre adresse e-mail avant de payer.', 'info');
       return;
@@ -316,8 +324,46 @@ export function SubscriptionView() {
         </div>
       )}
 
+      {/* Free Launch Mode card */}
+      {freeLaunchMode && (
+        <section className="rounded-2xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/80 dark:bg-emerald-950/35 p-5 sm:p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-lg sm:text-xl font-bold text-emerald-950 dark:text-emerald-100">
+                CHOP-CONNECT — Phase de lancement gratuite
+              </h2>
+              <p className="text-xs sm:text-sm text-emerald-900/90 dark:text-emerald-200/90 leading-relaxed">
+                Tous les commerçants peuvent créer leur boutique, publier librement et utiliser toutes les fonctionnalités sans aucun paiement ni abonnement jusqu’à une décision ultérieure de l’administrateur.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-900/70 p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Abonnement</p>
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">0 FCFA (désactivé)</p>
+            </div>
+            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-900/70 p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Commission plateforme</p>
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">0 % pendant le lancement</p>
+            </div>
+            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-900/70 p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Wave Business</p>
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">
+                {wavePaymentsEnabled ? 'Prêt (non requis)' : 'Préparé (inactif)'}
+              </p>
+            </div>
+          </div>
+          <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
+            Vos données, votre historique et l’infrastructure Firestore / Render restent conservés. Aucune boutique n’est bloquée pour absence de paiement.
+          </p>
+        </section>
+      )}
+
       {/* Error warning */}
-      {merchantSubscriptionError && (
+      {!freeLaunchMode && merchantSubscriptionError && (
         <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 p-4 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="space-y-1">
@@ -328,7 +374,7 @@ export function SubscriptionView() {
       )}
 
       {/* Trial expired prominent callout */}
-      {access.state === 'trial_expired' && (
+      {!freeLaunchMode && access.state === 'trial_expired' && (
         <div className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <p className="text-sm sm:text-base font-bold text-amber-950 dark:text-amber-100">
@@ -349,7 +395,8 @@ export function SubscriptionView() {
         </div>
       )}
 
-      {/* Main subscription card */}
+      {/* Main subscription card (only shown when paid subscriptions are active) */}
+      {!freeLaunchMode && (
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div className="space-y-1.5">
@@ -461,7 +508,7 @@ export function SubscriptionView() {
         <div className="flex flex-col sm:flex-row gap-3 pt-1">
           <button
             type="button"
-            disabled={checkoutBusy || verifying || !apiAvailable || !summary?.waveConfigured}
+            disabled={checkoutBusy || verifying || !apiAvailable || !summary?.waveConfigured || !wavePaymentsEnabled}
             onClick={() => void handleStartCheckout()}
             className="flex-1 h-12 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
           >
@@ -473,7 +520,7 @@ export function SubscriptionView() {
 
           <button
             type="button"
-            disabled={checkoutBusy || verifying || !apiAvailable || !summary?.waveConfigured}
+            disabled={checkoutBusy || verifying || !apiAvailable || !summary?.waveConfigured || !wavePaymentsEnabled}
             onClick={() => void handleStartCheckout()}
             className="sm:w-auto h-12 px-5 rounded-xl border border-emerald-600 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
           >
@@ -482,9 +529,11 @@ export function SubscriptionView() {
           </button>
         </div>
 
-        {summary && !summary.waveConfigured && (
+        {summary && (!summary.waveConfigured || !wavePaymentsEnabled) && (
           <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl px-3.5 py-2.5">
-            Mode 100 % Firestore actif : votre essai gratuit de 7 jours et votre suivi d’abonnement sont gérés par les règles Firestore. Le paiement en ligne automatique Wave Business nécessite un serveur externe configuré avec <code className="font-mono-num font-semibold">WAVE_API_KEY</code> ; en attendant, l’administrateur peut valider ou renouveler votre abonnement manuellement après réception de votre paiement.
+            {!wavePaymentsEnabled
+              ? 'Le paiement automatique Wave Business est préparé techniquement mais reste désactivé par l’administrateur.'
+              : 'Mode 100 % Firestore actif : votre essai gratuit de 7 jours et votre suivi d’abonnement sont gérés par les règles Firestore. Le paiement en ligne automatique Wave Business nécessite un serveur externe configuré avec WAVE_API_KEY.'}
           </p>
         )}
 
@@ -492,6 +541,7 @@ export function SubscriptionView() {
           Le paiement est vérifié de manière sécurisée côté serveur avant toute activation ou prolongation (+30 jours à partir de la fin actuelle si votre abonnement est encore actif).
         </p>
       </section>
+      )}
 
       {/* Payment history */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
