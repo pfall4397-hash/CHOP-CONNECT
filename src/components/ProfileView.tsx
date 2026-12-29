@@ -72,6 +72,7 @@ import { AdminDashboard } from './AdminDashboard';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
 import { ServiceAccountCard } from './ServiceAccountCard';
 import { ShopSettingsCard } from './ShopSettingsCard';
+import { PWAInstallButton } from './PWAInstallButton';
 import type { GeoCoords } from './ClientLocationQrCard';
 import {
   isAppleDevice,
@@ -2024,6 +2025,7 @@ export function ProfileView() {
 
       {subTab === 'settings' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <PWAInstallButton variant="settings" />
           {/* Apparence & Thème */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex items-center gap-2">

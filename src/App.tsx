@@ -21,6 +21,8 @@ import { AuthModal } from './components/AuthModal';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { ShopStorefrontModal } from './components/ShopStorefrontModal';
 import { OrderQrVerifyModal } from './components/OrderQrVerifyModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { extractOrderIdFromQrInput } from './utils/orderQr';
 import type { MainTab } from './types/shopconnect';
 
@@ -161,6 +163,7 @@ function MainShell() {
 
           {/* Zone 3: Primary Action Cluster (Circular/Capsule Liquid Glass buttons) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             <button
               type="button"
               onClick={toggleTheme}
@@ -315,6 +318,8 @@ function MainShell() {
           }
         }}
       />
+
+      <OfflineIndicator />
 
       {/* Toast Stack */}
       <div className="fixed bottom-24 md:bottom-6 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 sm:max-w-sm pointer-events-none">
