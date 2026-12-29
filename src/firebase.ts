@@ -20,7 +20,8 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 25 },
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -32,7 +33,8 @@ function createFirestoreInstance(): Firestore {
       return initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 25 },
           localCache: memoryLocalCache(),
         },
         databaseId,
@@ -131,14 +133,28 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let connectionTested = false;
+
 async function testConnection() {
+  if (connectionTested) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    window.addEventListener(
+      'online',
+      () => {
+        void testConnection();
+      },
+      { once: true },
+    );
+    return;
+  }
+  connectionTested = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Veuillez vérifier votre configuration Firebase (client hors ligne).');
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Firestore temporairement hors ligne — utilisation du cache local en attendant la reconnexion.');
     }
   }
 }
 
-testConnection();
+void testConnection();

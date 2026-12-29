@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Store, TrendingUp, Package, Truck, CheckCircle2, RotateCcw, QrCode, MapPin, CreditCard, Search, Video, Lock, Unlock, Trash2, X } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { Store, TrendingUp, Package, Truck, RotateCcw, QrCode, MapPin, CreditCard, Search, Video, Lock, Unlock, Trash2, X, Power, Phone, ExternalLink, User } from 'lucide-react';
 import {
   collection,
   doc,
@@ -29,9 +30,9 @@ import {
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
-import { extractOrderIdFromQrInput } from '../utils/orderQr';
+import { buildSecureOrderQrUrl, extractOrderIdFromQrInput } from '../utils/orderQr';
 import { computeVideoUnlockStatus } from '../utils/videoUnlock';
-import { ClientLocationQrCard } from './ClientLocationQrCard';
+import { buildClientLocationUrl, ClientLocationQrCard } from './ClientLocationQrCard';
 import { OrderQrVerifyModal } from './OrderQrVerifyModal';
 
 export function MerchantDashboard() {
@@ -53,10 +54,12 @@ export function MerchantDashboard() {
     setActiveTab,
   } = useApp();
 
+  const [togglingOpen, setTogglingOpen] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [courierDrafts, setCourierDrafts] = useState<Record<string, string>>({});
   const [courierIdDrafts, setCourierIdDrafts] = useState<Record<string, string>>({});
-  const [openQrOrderIds, setOpenQrOrderIds] = useState<Record<string, boolean>>({});
+  const [detailOrderId, setDetailOrderId] = useState<string | null>(null);
+  const [qrModalOrderId, setQrModalOrderId] = useState<string | null>(null);
   const [qrLookupInput, setQrLookupInput] = useState('');
   const [verifiedOrderId, setVerifiedOrderId] = useState<string | null>(null);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
@@ -153,6 +156,34 @@ export function MerchantDashboard() {
       </div>
     );
   }
+
+  const isShopOpen = myShop.isOpen !== false;
+
+  const handleToggleShopOpen = async () => {
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de modifier le statut de votre boutique.', 'info');
+      return;
+    }
+    const nextOpen = !isShopOpen;
+    setTogglingOpen(true);
+    try {
+      await updateDoc(doc(db, 'shops', myShop.id), {
+        isOpen: nextOpen,
+        updatedAt: serverTimestamp(),
+      });
+      notifyToast(
+        nextOpen
+          ? 'Boutique ouverte : les clients peuvent à nouveau commander.'
+          : 'Boutique fermée : vos produits restent visibles mais les achats sont suspendus.',
+        nextOpen ? 'success' : 'info',
+      );
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de changer le statut de la boutique.'), 'error');
+      logFirestoreError(err, OperationType.UPDATE, `shops/${myShop.id}`);
+    } finally {
+      setTogglingOpen(false);
+    }
+  };
 
   const resolveOrderPaymentDoc = async (order: Order): Promise<DocumentSnapshot | null> => {
     if (!firebaseUser) return null;
@@ -363,27 +394,66 @@ export function MerchantDashboard() {
 
   return (
     <div className="space-y-6">
-
-      {freeLaunchMode ? (
-        <div className="rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50/75 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-950 dark:text-emerald-100">
-          <div className="flex items-start gap-2.5 text-xs">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-            <div>
-              <p className="font-bold">Phase de lancement 100 % gratuite</p>
-              <p className="opacity-85 mt-0.5">
-                Aucun abonnement ni paiement requis. Publiez librement et profitez de toutes les fonctionnalités de CHOP-CONNECT.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={openSubscriptionTab}
-            className="px-4 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white/80 dark:bg-slate-900/60 hover:bg-white dark:hover:bg-slate-900 text-emerald-800 dark:text-emerald-200 text-xs font-semibold whitespace-nowrap shrink-0"
+      {/* Bouton Ouvrir / Fermer ma boutique */}
+      <div
+        className={`rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+          isShopOpen
+            ? 'bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-900'
+            : 'bg-rose-50/80 dark:bg-rose-950/35 border-rose-200 dark:border-rose-900'
+        }`}
+      >
+        <div className="flex items-start gap-3 min-w-0">
+          <div
+            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+              isShopOpen
+                ? 'bg-emerald-600 text-white'
+                : 'bg-rose-600 text-white'
+            }`}
           >
-            Détails du lancement
-          </button>
+            <Power className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {isShopOpen ? 'Boutique ouverte' : 'Boutique fermée'}
+              </h3>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                  isShopOpen
+                    ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-600/15 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {isShopOpen ? '● En ligne' : '● Achats suspendus'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+              {isShopOpen
+                ? 'Les clients peuvent consulter vos produits et passer des commandes normalement.'
+                : 'Les clients peuvent toujours voir vos produits, mais ne peuvent pas effectuer d’achats pour le moment.'}
+            </p>
+          </div>
         </div>
-      ) : merchantSubscription && subAccess && (
+        <button
+          type="button"
+          disabled={togglingOpen}
+          onClick={() => void handleToggleShopOpen()}
+          className={`min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
+            isShopOpen
+              ? 'bg-rose-600 hover:bg-rose-700 text-white'
+              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+          }`}
+        >
+          <Power className="w-4 h-4" />
+          {togglingOpen
+            ? 'Mise à jour...'
+            : isShopOpen
+              ? 'Fermer ma boutique'
+              : 'Ouvrir ma boutique'}
+        </button>
+      </div>
+
+      {!freeLaunchMode && merchantSubscription && subAccess && (
         <div
           className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
             subAccess.state === 'active'
@@ -591,277 +661,49 @@ export function MerchantDashboard() {
             Aucune commande reçue pour cette boutique pour le moment.
           </div>
         ) : (
-          <div className="p-3 sm:p-4 space-y-3 bg-slate-50/70 dark:bg-slate-950/50">
+          <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 bg-slate-50/70 dark:bg-slate-950/50">
             {visibleOrders.map((order) => {
-              const statusMeta = ORDER_STATUS_LABELS[order.orderStatus] || { label: order.orderStatus, tone: '' };
-              const isBusy = busyOrderId === order.id;
-              const showClientQr = Boolean(openQrOrderIds[order.id]);
-              const hasGps = typeof order.deliveryLat === 'number' && typeof order.deliveryLng === 'number';
+              const qrUrl = buildSecureOrderQrUrl(order.id);
               return (
                 <div
                   key={order.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3 shadow-xs"
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 flex items-center gap-4 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-800 transition-colors"
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                    <div className="space-y-2.5 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
-                          #{order.id.slice(-8)}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className={`font-semibold ${statusMeta.tone}`}>{statusMeta.label}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-slate-500">
-                          {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod}
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                            order.paymentStatus === 'paid'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                              : order.paymentStatus === 'failed'
-                                ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
-                          {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-slate-500">{formatRelativeDate(order.createdAt)}</span>
-                      </div>
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {order.buyerName} · {order.buyerPhone}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>
-                          Livraison : {order.deliveryAddress}, {order.deliveryCity}
-                          {hasGps && order.deliveryLat !== undefined && order.deliveryLng !== undefined
-                            ? ` (GPS ${order.deliveryLat.toFixed(4)}, ${order.deliveryLng.toFixed(4)})`
-                            : ''}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          Total :{' '}
-                          <span className="font-mono-num font-semibold text-emerald-600">
-                            {formatXOF(order.totalAmount)}
-                          </span>
-                        </span>
-                      </p>
-
-                      {order.items.length > 0 && (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {order.items.map((item, idx) => {
-                            const matchedProd = products.find((p) => p.id === item.productId);
-                            const imgUrl = resolveMediaUrl(
-                              item.imageUrl || matchedProd?.imageUrl,
-                              DEFAULT_PRODUCT_PLACEHOLDER,
-                            );
-                            return (
-                              <div
-                                key={`${order.id}_${item.productId}_${idx}`}
-                                className="flex items-center gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 p-1.5 pr-3 max-w-full sm:max-w-[260px]"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => setLightboxImage({ url: imgUrl, title: item.title })}
-                                  title="Voir l’image en plein écran"
-                                  aria-label={`Voir l’image de ${item.title}`}
-                                  className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shrink-0 cursor-zoom-in"
-                                >
-                                  <img
-                                    src={imgUrl}
-                                    alt={item.title}
-                                    loading="lazy"
-                                    decoding="async"
-                                    referrerPolicy="no-referrer"
-                                    onError={(e) => {
-                                      const target = e.currentTarget;
-                                      if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
-                                        target.src = DEFAULT_PRODUCT_PLACEHOLDER;
-                                      }
-                                    }}
-                                    className="w-full h-full object-cover"
-                                  />
-                                </button>
-                                <div className="min-w-0 text-xs">
-                                  <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                    {item.title}
-                                  </p>
-                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
-                                    {item.quantity} × {formatXOF(item.price)}
-                                  </p>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setVerifiedOrderId(order.id)}
-                        className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
-                      >
-                        Fiche
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOpenQrOrderIds((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
-                        }
-                        className="min-h-[34px] px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
-                      >
-                        <QrCode className="w-3.5 h-3.5" />
-                        {showClientQr ? 'Masquer QR' : 'QR commande'}
-                      </button>
-
-                      <div className="relative flex-1 sm:flex-initial min-w-[140px]">
-                        <Truck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                        <input
-                          type="text"
-                          value={courierDrafts[order.id] ?? order.courierName ?? ''}
-                          onChange={(e) =>
-                            setCourierDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
-                          }
-                          placeholder="Nom du livreur"
-                          className="pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 w-full sm:w-40"
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        value={courierIdDrafts[order.id] ?? order.courierId ?? ''}
-                        onChange={(e) =>
-                          setCourierIdDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
-                        }
-                        placeholder="ID livreur (UID)"
-                        title="Identifiant UID du compte livreur pour afficher la course dans son espace Livraisons"
-                        className="px-2.5 py-1.5 text-xs font-mono-num rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 w-full sm:w-36"
-                      />
-                      {((courierIdDrafts[order.id] !== undefined &&
-                        courierIdDrafts[order.id].trim() !== (order.courierId || '')) ||
-                        (courierDrafts[order.id] !== undefined &&
-                          courierDrafts[order.id].trim() !== (order.courierName || ''))) && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleAssignCourier(order)}
-                          className="px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
-                        >
-                          Assigner
-                        </button>
-                      )}
-
-                      {order.orderStatus === 'pending' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleAdvanceOrder(order, 'confirmed')}
-                          className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold disabled:opacity-50"
-                        >
-                          Confirmer
-                        </button>
-                      )}
-                      {(order.orderStatus === 'confirmed' || order.orderStatus === 'preparing') && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleAdvanceOrder(order, 'in_delivery')}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
-                        >
-                          Expédier
-                        </button>
-                      )}
-                      {order.orderStatus === 'in_delivery' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleAdvanceOrder(order, 'delivered')}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
-                        >
-                          Marquer livrée
-                        </button>
-                      )}
-                      {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && order.paymentStatus !== 'paid' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleSetPaymentStatus(order, 'paid')}
-                          className="min-h-[34px] px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
-                        >
-                          Marquer payé
-                        </button>
-                      )}
-                      {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && order.paymentStatus === 'pending' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleSetPaymentStatus(order, 'failed')}
-                          className="min-h-[34px] px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold disabled:opacity-50"
-                        >
-                          Non payé
-                        </button>
-                      )}
-                      {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleRefundOrder(order)}
-                          className="min-h-[34px] px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          Rembourser
-                        </button>
-                      )}
-                      {confirmDeleteOrderId === order.id ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={deletingOrderId === order.id}
-                            onClick={() => void handleDeleteOrder(order)}
-                            className="min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
-                          >
-                            {deletingOrderId === order.id ? 'Suppression...' : 'Confirmer'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={deletingOrderId === order.id}
-                            onClick={() => setConfirmDeleteOrderId(null)}
-                            className="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-60"
-                          >
-                            Annuler
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteOrderId(order.id)}
-                          className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-900 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Supprimer
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {showClientQr && (
-                    <ClientLocationQrCard
-                      compact
-                      orderId={order.id}
-                      title={`QR Commande #${order.id.slice(-8)} · ${order.buyerName}`}
-                      lat={order.deliveryLat}
-                      lng={order.deliveryLng}
-                      address={order.deliveryAddress}
-                      city={order.deliveryCity}
+                  <button
+                    type="button"
+                    onClick={() => setQrModalOrderId(order.id)}
+                    aria-label={`Ouvrir le QR Code de la commande #${order.id.slice(-8)}`}
+                    title="Ouvrir le QR Code"
+                    className="shrink-0 p-2 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 shadow-xs transition-colors"
+                  >
+                    <QRCodeSVG
+                      value={qrUrl}
+                      size={74}
+                      level="M"
+                      includeMargin={false}
                     />
-                  )}
+                  </button>
+
+                  <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1.5 text-center">
+                    <p className="font-mono-num text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 truncate max-w-full">
+                      {formatXOF(order.totalAmount)}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setDetailOrderId(order.id)}
+                      className="min-h-[34px] px-5 rounded-full border border-rose-200 dark:border-rose-800/80 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-300 text-xs sm:text-sm font-bold whitespace-nowrap transition-colors"
+                    >
+                      Plus info
+                    </button>
+                    <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate max-w-full">
+                      {formatRelativeDate(order.createdAt)}
+                    </p>
+                  </div>
                 </div>
               );
             })}
             {hasMoreOrders && (
-              <div className="p-4 flex justify-center">
+              <div className="col-span-full p-2 flex justify-center">
                 <button
                   type="button"
                   disabled={loadingMoreOrders}
@@ -877,6 +719,419 @@ export function MerchantDashboard() {
           </div>
         )}
       </div>
+
+      {/* Dedicated "Plus info" Order Details Modal */}
+      {(() => {
+        const order = detailOrderId ? visibleOrders.find((o) => o.id === detailOrderId) : undefined;
+        if (!order || typeof document === 'undefined') return null;
+        const statusMeta = ORDER_STATUS_LABELS[order.orderStatus] || { label: order.orderStatus, tone: '' };
+        const isBusy = busyOrderId === order.id;
+        const hasGps = typeof order.deliveryLat === 'number' && typeof order.deliveryLng === 'number';
+        const mapUrl = buildClientLocationUrl({
+          lat: order.deliveryLat,
+          lng: order.deliveryLng,
+          address: order.deliveryAddress,
+          city: order.deliveryCity,
+        });
+        const safeTel = (order.buyerPhone || '').replace(/[^\d+]/g, '');
+
+        return createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Détails de la commande #${order.id.slice(-8)}`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDetailOrderId(null);
+            }}
+            className="fixed inset-0 z-[90] bg-slate-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div className="w-full max-w-2xl max-h-[92dvh] bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+              <div className="shrink-0 px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-extrabold font-mono-num">
+                      #{order.id.slice(-8)}
+                    </h3>
+                    <span className={`text-xs font-bold ${statusMeta.tone}`}>
+                      {statusMeta.label}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                        order.paymentStatus === 'paid'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                          : order.paymentStatus === 'failed'
+                            ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                            : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {PAYMENT_STATUS_LABELS[order.paymentStatus]?.label || order.paymentStatus}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {formatXOF(order.totalAmount)} · {PAYMENT_METHOD_LABELS[order.paymentMethod]?.label || order.paymentMethod} · {formatRelativeDate(order.createdAt)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailOrderId(null)}
+                  aria-label="Fermer"
+                  className="h-9 w-9 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                {/* Core client info matching sketch: Nom & GPS, Numéro, Quartier */}
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 divide-y divide-slate-200/80 dark:divide-slate-800">
+                  <div className="p-3.5 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <User className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Nom &amp; GPS
+                        </p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {order.buyerName}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                          {hasGps && order.deliveryLat !== undefined && order.deliveryLng !== undefined
+                            ? `${order.deliveryLat.toFixed(5)}, ${order.deliveryLng.toFixed(5)}`
+                            : 'Position GPS non enregistrée'}
+                        </p>
+                      </div>
+                    </div>
+                    {mapUrl && (
+                      <a
+                        href={mapUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 min-h-[34px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>GPS</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Phone className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Numéro
+                        </p>
+                        <p className="text-sm font-semibold font-mono-num text-slate-900 dark:text-slate-100">
+                          {order.buyerPhone || 'Non renseigné'}
+                        </p>
+                      </div>
+                    </div>
+                    {safeTel && (
+                      <a
+                        href={`tel:${safeTel}`}
+                        className="shrink-0 min-h-[34px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        Appeler
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 flex items-start gap-2.5">
+                    <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Quartier / Adresse
+                      </p>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {order.deliveryAddress}
+                        {order.deliveryCity ? `, ${order.deliveryCity}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Product Images */}
+                {order.items.length > 0 && (
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Image produit ({order.items.length})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {order.items.map((item, idx) => {
+                        const matchedProd = products.find((p) => p.id === item.productId);
+                        const imgUrl = resolveMediaUrl(
+                          item.imageUrl || matchedProd?.imageUrl,
+                          DEFAULT_PRODUCT_PLACEHOLDER,
+                        );
+                        return (
+                          <div
+                            key={`${order.id}_${item.productId}_${idx}`}
+                            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setLightboxImage({ url: imgUrl, title: item.title })}
+                              className="block w-full aspect-[4/3] bg-white dark:bg-slate-900 cursor-zoom-in overflow-hidden"
+                            >
+                              <img
+                                src={imgUrl}
+                                alt={item.title}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  const target = e.currentTarget;
+                                  if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
+                                    target.src = DEFAULT_PRODUCT_PLACEHOLDER;
+                                  }
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                            <div className="p-3 text-xs flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {item.title}
+                              </span>
+                              <span className="font-mono-num text-slate-500 dark:text-slate-400 shrink-0">
+                                {item.quantity} × {formatXOF(item.price)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Courier assignment */}
+                <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Livreur
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-[150px]">
+                      <Truck className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                      <input
+                        type="text"
+                        value={courierDrafts[order.id] ?? order.courierName ?? ''}
+                        onChange={(e) =>
+                          setCourierDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                        }
+                        placeholder="Nom du livreur"
+                        className="pl-8 pr-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 w-full"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={courierIdDrafts[order.id] ?? order.courierId ?? ''}
+                      onChange={(e) =>
+                        setCourierIdDrafts((prev) => ({ ...prev, [order.id]: e.target.value }))
+                      }
+                      placeholder="ID livreur (UID)"
+                      title="Identifiant UID du compte livreur pour afficher la course dans son espace Livraisons"
+                      className="px-2.5 py-2 text-xs font-mono-num rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 flex-1 min-w-[150px]"
+                    />
+                    {((courierIdDrafts[order.id] !== undefined &&
+                      courierIdDrafts[order.id].trim() !== (order.courierId || '')) ||
+                      (courierDrafts[order.id] !== undefined &&
+                        courierDrafts[order.id].trim() !== (order.courierName || ''))) && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleAssignCourier(order)}
+                        className="px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50"
+                      >
+                        Assigner
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQrModalOrderId(order.id);
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    QR commande
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVerifiedOrderId(order.id)}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    Fiche vérification
+                  </button>
+
+                  {order.orderStatus === 'pending' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleAdvanceOrder(order, 'confirmed')}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      Confirmer
+                    </button>
+                  )}
+                  {(order.orderStatus === 'confirmed' || order.orderStatus === 'preparing') && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleAdvanceOrder(order, 'in_delivery')}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      Expédier
+                    </button>
+                  )}
+                  {order.orderStatus === 'in_delivery' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleAdvanceOrder(order, 'delivered')}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      Marquer livrée
+                    </button>
+                  )}
+                  {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && order.paymentStatus !== 'paid' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSetPaymentStatus(order, 'paid')}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      Marquer payé
+                    </button>
+                  )}
+                  {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && order.paymentStatus === 'pending' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSetPaymentStatus(order, 'failed')}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold disabled:opacity-50"
+                    >
+                      Non payé
+                    </button>
+                  )}
+                  {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleRefundOrder(order)}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Rembourser
+                    </button>
+                  )}
+                  {confirmDeleteOrderId === order.id ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={deletingOrderId === order.id}
+                        onClick={() => {
+                          void handleDeleteOrder(order);
+                        }}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
+                      >
+                        {deletingOrderId === order.id ? 'Suppression...' : 'Confirmer'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingOrderId === order.id}
+                        onClick={() => setConfirmDeleteOrderId(null)}
+                        className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold disabled:opacity-60"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteOrderId(order.id)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-900 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Supprimer
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        );
+      })()}
+
+      {/* Dedicated QR Code Modal ("page") */}
+      {(() => {
+        const order = qrModalOrderId ? visibleOrders.find((o) => o.id === qrModalOrderId) : undefined;
+        if (!order || typeof document === 'undefined') return null;
+
+        return createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`QR Code commande #${order.id.slice(-8)}`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setQrModalOrderId(null);
+            }}
+            className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-base font-extrabold truncate">
+                    QR Commande #{order.id.slice(-8)}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {formatXOF(order.totalAmount)} · {order.buyerName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQrModalOrderId(null)}
+                  aria-label="Fermer le QR Code"
+                  className="h-9 w-9 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 sm:p-5 space-y-3">
+                <ClientLocationQrCard
+                  orderId={order.id}
+                  title={`QR Commande #${order.id.slice(-8)} · ${order.buyerName}`}
+                  lat={order.deliveryLat}
+                  lng={order.deliveryLng}
+                  address={order.deliveryAddress}
+                  city={order.deliveryCity}
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = order.id;
+                      setQrModalOrderId(null);
+                      setVerifiedOrderId(id);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    Ouvrir la fiche complète
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        );
+      })()}
 
       <OrderQrVerifyModal orderId={verifiedOrderId} onClose={() => setVerifiedOrderId(null)} />
 
