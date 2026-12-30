@@ -26,6 +26,7 @@ import {
   PAYMENT_STATUS_LABELS,
 } from '../utils/format';
 import { buildClientLocationUrl } from './ClientLocationQrCard';
+import { getOrderReceiptCode } from '../utils/orderReceipt';
 
 interface OrderQrVerifyModalProps {
   orderId: string | null;
@@ -152,8 +153,8 @@ export function OrderQrVerifyModal({ orderId, onClose }: OrderQrVerifyModalProps
           <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
-                Fiche commande #{orderId.slice(-8)}
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate font-mono-num">
+                Reçu {getOrderReceiptCode({ id: order?.id || orderId, receiptCode: order?.receiptCode })} · #{orderId.slice(-8)}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Vérification sécurisée par QR Code

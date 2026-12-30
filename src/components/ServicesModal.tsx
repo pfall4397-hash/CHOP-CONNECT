@@ -169,6 +169,7 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
   const {
     firebaseUser,
     userProfile,
+    myShop,
     isAdmin,
     setIsAuthModalOpen,
     notifyToast,
@@ -331,6 +332,15 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
     setUploadPercent(0);
   };
 
+  const myActiveService = useMemo(() => {
+    if (!firebaseUser?.uid) return null;
+    return services.find((s) => s.ownerId === firebaseUser.uid && s.isActive) || null;
+  }, [services, firebaseUser?.uid]);
+
+  const isCommerceAccount = Boolean(
+    !isAdmin && (userProfile?.accountCategory === 'commerce' || Boolean(myShop)),
+  );
+
   const openCreateForm = () => {
     if (!firebaseUser) {
       setIsAuthModalOpen(true);
@@ -339,6 +349,21 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
     }
     if (!firebaseUser.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de publier un service.', 'info');
+      return;
+    }
+    if (isCommerceAccount) {
+      notifyToast(
+        'Votre compte est configuré en catégorie COMMERCE. Utilisez un compte distinct pour publier un service.',
+        'error',
+      );
+      return;
+    }
+    if (myActiveService && !isAdmin) {
+      notifyToast(
+        'Une seule annonce de service active est autorisée par compte. Vous pouvez modifier votre annonce existante.',
+        'info',
+      );
+      openEditForm(myActiveService);
       return;
     }
     resetForm();
@@ -429,6 +454,21 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
     }
     if (!firebaseUser.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de publier.', 'info');
+      return;
+    }
+    if (!editingService && isCommerceAccount) {
+      notifyToast(
+        'Votre compte est en catégorie COMMERCE et ne peut pas publier d’annonce de service.',
+        'error',
+      );
+      return;
+    }
+    if (!editingService && myActiveService && !isAdmin) {
+      notifyToast(
+        'Une seule annonce de service active est autorisée par compte. Modifiez votre annonce existante.',
+        'error',
+      );
+      openEditForm(myActiveService);
       return;
     }
 
@@ -552,87 +592,97 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Services (SVC)"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
-      <div className="relative w-full max-w-6xl h-[94vh] sm:h-[90vh] bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="shrink-0 px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-emerald-600/10 via-transparent to-teal-500/10 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-              <Wrench className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg sm:text-xl font-extrabold truncate">Services</h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  SVC
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Maçonnerie, plomberie, Canal+, ménage, électricité — jusqu’à 3 affiches par annonce
-              </p>
-            </div>
+      {/* Full-screen Header */}
+      <header className="shrink-0 px-3 sm:px-6 py-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (formOpen || accountOpen) {
+                setFormOpen(false);
+                setAccountOpen(false);
+                resetForm();
+              } else {
+                onClose();
+              }
+            }}
+            aria-label="Retour"
+            className="min-h-[42px] min-w-[42px] px-2.5 rounded-full border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center justify-center gap-1.5 text-xs font-bold shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">Retour</span>
+          </button>
+          <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <Wrench className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-base sm:text-xl font-extrabold truncate">Services</h2>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                SVC
+              </span>
+            </div>
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+              1 annonce active par compte · jusqu’à 3 affiches
+            </p>
+          </div>
+        </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {!formOpen && !accountOpen ? (
-              <>
+        <div className="flex items-center gap-2 shrink-0">
+          {!formOpen && !accountOpen && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!firebaseUser) {
+                    setIsAuthModalOpen(true);
+                    notifyToast('Connectez-vous pour gérer votre compte services.', 'info');
+                    return;
+                  }
+                  if (isCommerceAccount) {
+                    notifyToast('Compte COMMERCE : espace réservé à la catégorie SERVICES.', 'info');
+                    return;
+                  }
+                  setAccountOpen(true);
+                }}
+                className="min-h-[40px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+              >
+                <UserCog className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Compte services</span>
+                <span className="sm:hidden">Compte</span>
+              </button>
+              {myActiveService && !isAdmin ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!firebaseUser) {
-                      setIsAuthModalOpen(true);
-                      notifyToast('Connectez-vous pour gérer votre compte services.', 'info');
-                      return;
-                    }
-                    setAccountOpen(true);
-                  }}
-                  className="min-h-[38px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+                  onClick={() => openEditForm(myActiveService)}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
                 >
-                  <UserCog className="w-4 h-4 shrink-0" />
-                  <span className="hidden sm:inline">Compte services</span>
-                  <span className="sm:hidden">Compte</span>
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Modifier mon annonce</span>
+                  <span className="sm:hidden">Modifier</span>
                 </button>
+              ) : (
                 <button
                   type="button"
                   onClick={openCreateForm}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
+                  disabled={isCommerceAccount}
+                  title={isCommerceAccount ? 'Compte COMMERCE : impossible de publier un service' : undefined}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4" />
                   <span className="hidden sm:inline">Publier un service</span>
                   <span className="sm:hidden">Ajouter</span>
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setFormOpen(false);
-                  setAccountOpen(false);
-                  resetForm();
-                }}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                Retour
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fermer Services"
-              className="h-9 w-9 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+              )}
+            </>
+          )}
         </div>
+      </header>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
@@ -945,14 +995,25 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
                       Publiez votre annonce (maçonnerie, plomberie, installation Canal+, ménage, électricité…) avec jusqu’à 3 affiches et une description.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={openCreateForm}
-                    className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Publier un service
-                  </button>
+                  {myActiveService && !isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => openEditForm(myActiveService)}
+                      className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Pencil className="w-4 h-4" />
+                      Modifier mon annonce
+                    </button>
+                  ) : !isCommerceAccount ? (
+                    <button
+                      type="button"
+                      onClick={openCreateForm}
+                      className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Publier un service
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
@@ -1068,7 +1129,6 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
             </div>
           )}
         </div>
-      </div>
     </div>
   );
 }

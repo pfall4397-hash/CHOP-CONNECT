@@ -4,7 +4,19 @@ import App from './App.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({immediate: true});
+  if (import.meta.env.PROD) {
+    registerSW({
+      immediate: true,
+      onRegisterError() {
+        // Ignore service worker registration errors in restricted iframes
+      },
+    });
+  } else {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => undefined);
+  }
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

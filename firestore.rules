@@ -58,22 +58,29 @@ service cloud.firestore {
         )
       );
     }
+    function isFreeLaunchMode() {
+      return !exists(/databases/$(database)/documents/platformSettings/global)
+        || get(/databases/$(database)/documents/platformSettings/global).data.get('freeLaunchMode', true) == true;
+    }
 
     // 3. Entity Validation Blueprints (No existing() or diff() inside!)
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'email', 'phone', 'role', 'photoUrl',
+          'uid', 'displayName', 'firstName', 'lastName', 'email', 'phone', 'role', 'accountCategory', 'photoUrl',
           'city', 'region', 'department', 'commune', 'quartier',
-          'address', 'phoneHash', 'accountStatus', 'deactivatedAt',
+          'address', 'lat', 'lng', 'phoneHash', 'lastVideoPublishedAt', 'accountStatus', 'deactivatedAt',
           'themePreference', 'blockedUserIds',
           'likedProductIds', 'followedShopIds', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 60))
+        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 60))
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && data.role in ['client', 'merchant', 'courier', 'admin']
+        && (!('accountCategory' in data) || data.accountCategory in ['commerce', 'services'])
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 300))
         && (!('city' in data) || (data.city is string && data.city.size() <= 80))
         && (!('region' in data) || (data.region is string && data.region.size() <= 80))
@@ -81,7 +88,10 @@ service cloud.firestore {
         && (!('commune' in data) || (data.commune is string && data.commune.size() <= 80))
         && (!('quartier' in data) || (data.quartier is string && data.quartier.size() <= 80))
         && (!('address' in data) || (data.address is string && data.address.size() <= 200))
+        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && (!('phoneHash' in data) || (data.phoneHash is string && data.phoneHash.size() <= 128))
+        && (!('lastVideoPublishedAt' in data) || data.lastVideoPublishedAt == null || data.lastVideoPublishedAt is timestamp)
         && (!('accountStatus' in data) || data.accountStatus in ['active', 'deactivated', 'deleted'])
         && (!('deactivatedAt' in data) || data.deactivatedAt == null || data.deactivatedAt is timestamp)
         && (!('themePreference' in data) || data.themePreference in ['light', 'dark'])
@@ -212,13 +222,14 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'buyerId', 'buyerName', 'buyerPhone', 'deliveryAddress', 'deliveryCity',
+          'id', 'receiptCode', 'buyerId', 'buyerName', 'buyerPhone', 'deliveryAddress', 'deliveryCity',
           'deliveryLat', 'deliveryLng',
           'shopId', 'shopOwnerId', 'shopName', 'courierId', 'courierName', 'items',
           'subtotal', 'deliveryFee', 'commissionAmount', 'totalAmount', 'paymentMethod',
           'paymentStatus', 'paymentId', 'orderStatus', 'disputeReason', 'hiddenByBuyer', 'hiddenByMerchant', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
+        && (!('receiptCode' in data) || (data.receiptCode is string && data.receiptCode.size() <= 32))
         && isValidId(data.buyerId)
         && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
         && data.buyerPhone is string && data.buyerPhone.size() >= 4 && data.buyerPhone.size() <= 30
@@ -580,20 +591,36 @@ service cloud.firestore {
             isOwner(userId)
             && incoming().role == existing().role
             && (
+              !('accountCategory' in existing())
+              || existing().accountCategory == null
+              || incoming().accountCategory == existing().accountCategory
+            )
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['lastVideoPublishedAt'])
+              || (
+                incoming().lastVideoPublishedAt == request.time
+                && (
+                  !('lastVideoPublishedAt' in existing())
+                  || existing().lastVideoPublishedAt == null
+                  || request.time >= existing().lastVideoPublishedAt + duration.value(24, 'h')
+                )
+              )
+            )
+            && (
               (
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'displayName', 'phone', 'photoUrl',
+                  'displayName', 'firstName', 'lastName', 'phone', 'accountCategory', 'photoUrl',
                   'city', 'region', 'department', 'commune', 'quartier',
-                  'address', 'phoneHash', 'accountStatus', 'deactivatedAt',
+                  'address', 'lat', 'lng', 'phoneHash', 'lastVideoPublishedAt', 'accountStatus', 'deactivatedAt',
                   'themePreference', 'blockedUserIds', 'likedProductIds', 'followedShopIds', 'updatedAt'
                 ])
               ) ||
               (
                 incoming().get('accountStatus', '') == 'deleted'
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'displayName', 'email', 'phone', 'photoUrl',
+                  'displayName', 'firstName', 'lastName', 'email', 'phone', 'photoUrl',
                   'city', 'region', 'department', 'commune', 'quartier',
-                  'address', 'phoneHash', 'accountStatus', 'deactivatedAt', 'updatedAt'
+                  'address', 'lat', 'lng', 'phoneHash', 'accountStatus', 'deactivatedAt', 'updatedAt'
                 ])
               )
             )
@@ -702,7 +729,16 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid
         && (
           isAdmin() ||
-          isActiveAccount()
+          (
+            isActiveAccount()
+            && (
+              incoming().mediaType != 'video'
+              || !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+              || !('lastVideoPublishedAt' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+              || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastVideoPublishedAt == null
+              || request.time >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastVideoPublishedAt + duration.value(24, 'h')
+            )
+          )
         );
       allow update: if isSignedIn()
         && isValidId(productId)
@@ -858,6 +894,7 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == incoming().shopOwnerId
             && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.isActive == true
             && get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.get('isOpen', true) == true
+            && (isFreeLaunchMode() || hasMerchantEntitlement(incoming().shopOwnerId))
           ) ||
           incoming().shopId in ['shop_teranga_wax', 'shop_almadies_tech', 'shop_niayes_botanica', 'shop_goree_artisanat']
         );

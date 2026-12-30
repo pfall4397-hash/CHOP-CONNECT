@@ -1,5 +1,7 @@
 export type UserRole = 'client' | 'merchant' | 'courier' | 'admin';
 
+export type AccountCategory = 'commerce' | 'services';
+
 export type MainTab = 'accueil' | 'recherche' | 'publier' | 'messages' | 'profil';
 
 export type ProductCategory =
@@ -36,9 +38,12 @@ export type OrderStatus =
 export interface UserProfile {
   uid: string;
   displayName: string;
+  firstName?: string;
+  lastName?: string;
   email?: string;
   phone?: string;
   role: UserRole;
+  accountCategory?: AccountCategory;
   photoUrl?: string;
   city?: string;
   region?: string;
@@ -46,7 +51,10 @@ export interface UserProfile {
   commune?: string;
   quartier?: string;
   address?: string;
+  lat?: number;
+  lng?: number;
   phoneHash?: string;
+  lastVideoPublishedAt?: unknown;
   accountStatus?: 'active' | 'deactivated' | 'deleted';
   deactivatedAt?: unknown;
   themePreference?: 'light' | 'dark';
@@ -146,6 +154,7 @@ export interface OrderItem {
 
 export interface Order {
   id: string;
+  receiptCode?: string;
   buyerId: string;
   buyerName: string;
   buyerPhone: string;

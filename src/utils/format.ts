@@ -248,7 +248,7 @@ export function getFriendlyErrorMessage(err: unknown, fallback = 'Une erreur est
 }
 
 export const PAYMENT_METHOD_LABELS: Record<string, { label: string; subtitle: string }> = {
-  wave: { label: 'Wave Business', subtitle: 'Paiement marchand instantané Wave Business · 0% frais' },
+  wave: { label: 'Paiement mobile', subtitle: 'Ancien mode de paiement mobile enregistré' },
   cod: { label: 'Paiement à la livraison', subtitle: 'Espèces ou mobile à la réception' },
 };
 

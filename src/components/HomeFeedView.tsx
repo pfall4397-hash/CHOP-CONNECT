@@ -559,7 +559,7 @@ export function HomeFeedView() {
               Le commerce sénégalais en direct
             </h1>
             <p className="text-xs sm:text-sm text-slate-200 max-w-2xl break-words">
-              {shops.length} boutiques · Wave Business &amp; Paiement à la livraison
+              {shops.length} boutiques · Paiement à la livraison
             </p>
           </div>
           {(!firebaseUser || canPublish) && (

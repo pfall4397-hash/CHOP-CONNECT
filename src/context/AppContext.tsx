@@ -216,6 +216,7 @@ interface AppContextValue {
   notifyToast: (title: string, tone?: 'success' | 'error' | 'info') => void;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
+  dismissAllToasts: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -488,6 +489,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const dismissAllToasts = useCallback(() => {
+    setToasts([]);
+  }, []);
+
   const themeRef = React.useRef(theme);
   useEffect(() => {
     themeRef.current = theme;
@@ -512,10 +517,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const params = new URLSearchParams(window.location.search);
     const paymentResult = params.get('payment');
     if (paymentResult === 'success') {
-      notifyToast('Paiement Wave Business confirmé ! Suivez votre commande dans Profil.', 'success');
+      notifyToast('Paiement confirmé ! Suivez votre commande dans Profil.', 'success');
       setActiveTab('profil');
     } else if (paymentResult === 'error') {
-      notifyToast('Le paiement Wave Business n’a pas abouti. Vous pouvez réessayer depuis votre panier.', 'error');
+      notifyToast('Le paiement n’a pas abouti. Vous pouvez réessayer depuis votre panier.', 'error');
     }
     if (paymentResult) {
       params.delete('payment');
@@ -2531,6 +2536,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     notifyToast,
     toasts,
     dismissToast,
+    dismissAllToasts,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

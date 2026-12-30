@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  X,
   Plus,
   Search,
   Building2,
@@ -365,71 +364,62 @@ export function GrandesBoutiquesModal({ open, onClose }: GrandesBoutiquesModalPr
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Les grandes boutiques (LGB)"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
-      <div className="relative w-full max-w-6xl h-[94vh] sm:h-[90vh] bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="shrink-0 px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-amber-500/12 via-transparent to-orange-500/10 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-2xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-              <Building2 className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg sm:text-xl font-extrabold truncate">
-                  Les grandes boutiques
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                  LGB
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Grandes enseignes au Sénégal (Auchan, McDonald’s…) · Ajout réservé à l’administrateur
-              </p>
-            </div>
+      {/* Full-screen Header */}
+      <header className="shrink-0 px-3 sm:px-6 py-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (formOpen && isAdmin) {
+                setFormOpen(false);
+                resetForm();
+              } else {
+                onClose();
+              }
+            }}
+            aria-label="Retour"
+            className="min-h-[42px] min-w-[42px] px-2.5 rounded-full border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900 inline-flex items-center justify-center gap-1.5 text-xs font-bold shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">Retour</span>
+          </button>
+          <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-2xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <Building2 className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {isAdmin &&
-              (!formOpen ? (
-                <button
-                  type="button"
-                  onClick={openCreateForm}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span className="hidden sm:inline">Ajouter une boutique</span>
-                  <span className="sm:hidden">Ajouter</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFormOpen(false);
-                    resetForm();
-                  }}
-                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  Retour
-                </button>
-              ))}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fermer Les grandes boutiques"
-              className="h-9 w-9 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-base sm:text-xl font-extrabold truncate">
+                Les grandes boutiques
+              </h2>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                LGB
+              </span>
+            </div>
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+              Grandes enseignes au Sénégal (Auchan, McDonald’s…)
+            </p>
           </div>
         </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isAdmin && !formOpen && (
+            <button
+              type="button"
+              onClick={openCreateForm}
+              className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">Ajouter une boutique</span>
+              <span className="sm:hidden">Ajouter</span>
+            </button>
+          )}
+        </div>
+      </header>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
@@ -877,7 +867,6 @@ export function GrandesBoutiquesModal({ open, onClose }: GrandesBoutiquesModalPr
             </div>
           )}
         </div>
-      </div>
     </div>
   );
 }

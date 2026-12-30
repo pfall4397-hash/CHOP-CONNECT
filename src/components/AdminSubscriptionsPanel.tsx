@@ -142,7 +142,7 @@ export function AdminSubscriptionsPanel() {
         <div className="flex items-center gap-2">
           <CreditCard className="w-5 h-5 text-emerald-600" />
           <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            Gestion des abonnements Wave Business
+            Gestion des abonnements commerçants
           </h3>
         </div>
         <button
@@ -160,7 +160,7 @@ export function AdminSubscriptionsPanel() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              Mode lancement gratuit & Intégration Wave Business
+              Mode lancement gratuit
             </h4>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Tant que le mode lancement gratuit est actif, aucun abonnement ni frais plateforme n’est demandé et aucune boutique n’est bloquée.
@@ -216,12 +216,12 @@ export function AdminSubscriptionsPanel() {
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                Paiement en ligne Wave Business
+                Paiement mobile en ligne
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {wavePaymentsEnabled
-                  ? 'Activé : sessions Wave autorisées.'
-                  : 'En attente : code conservé, paiements désactivés.'}
+                  ? 'Activé : sessions de paiement en ligne autorisées.'
+                  : 'En attente : paiements en ligne désactivés.'}
               </p>
             </div>
             <button
@@ -235,16 +235,16 @@ export function AdminSubscriptionsPanel() {
                 setBusyId('wave');
                 try {
                   await updateLaunchSettings({ wavePaymentsEnabled: false });
-                  notifyToast('Paiements Wave Business mis en pause.', 'info');
+                  notifyToast('Paiements en ligne mis en pause.', 'info');
                 } catch (err) {
-                  notifyToast(getFriendlyErrorMessage(err, 'Impossible de modifier Wave.'), 'error');
+                  notifyToast(getFriendlyErrorMessage(err, 'Impossible de modifier ce réglage.'), 'error');
                 } finally {
                   setBusyId(null);
                 }
               }}
               className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
             >
-              {wavePaymentsEnabled ? 'Désactiver Wave' : 'Préparer / Activer Wave'}
+              {wavePaymentsEnabled ? 'Désactiver paiement en ligne' : 'Activer paiement en ligne'}
             </button>
           </div>
         </div>
@@ -254,7 +254,7 @@ export function AdminSubscriptionsPanel() {
             <p className="leading-relaxed">
               {confirmSwitch === 'disable_free'
                 ? 'Confirmer la fin du mode entièrement gratuit ? Les règles d’abonnement redeviendront actives pour les commerçants.'
-                : 'Confirmer l’activation des sessions de paiement Wave Business (si WAVE_API_KEY est configurée sur Render) ?'}
+                : 'Confirmer l’activation des sessions de paiement mobile en ligne (si la clé serveur est configurée) ?'}
             </p>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -276,7 +276,7 @@ export function AdminSubscriptionsPanel() {
                       notifyToast('Mode abonnements réactivé.', 'info');
                     } else {
                       await updateLaunchSettings({ wavePaymentsEnabled: true });
-                      notifyToast('Intégration Wave Business autorisée.', 'success');
+                      notifyToast('Paiement mobile en ligne autorisé.', 'success');
                     }
                     setConfirmSwitch(null);
                   } catch (err) {

@@ -2,7 +2,7 @@
   "name": "shop-connect",
   "private": true,
   "version": "1.0.0",
-  "description": "SHOP CONNECT — Plateforme e-commerce multi-commerçants avec fil vidéo, messagerie en temps réel et paiements locaux (Wave Business & Paiement à la livraison).",
+  "description": "SHOP CONNECT — Plateforme e-commerce multi-commerçants avec fil vidéo, messagerie en temps réel et paiement à la livraison.",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"

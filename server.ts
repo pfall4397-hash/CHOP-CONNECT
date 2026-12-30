@@ -1252,28 +1252,9 @@ interface PaymentInitiateBody {
   amount?: unknown;
   method?: unknown;
   phoneMasked?: unknown;
-  merchantWaveUrl?: unknown;
 }
 
 const VALID_METHODS = new Set(['wave', 'cod']);
-
-function parseSafeWaveBusinessUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 300) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (
-      parsed.protocol === 'https:' &&
-      (parsed.hostname === 'pay.wave.com' || parsed.hostname === 'checkout.wave.com')
-    ) {
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 app.post('/api/payments/initiate', async (req: Request, res: Response) => {
   const caller = await requireVerifiedFirebaseUser(req, res);
@@ -1308,7 +1289,7 @@ app.post('/api/payments/initiate', async (req: Request, res: Response) => {
     : '';
   const maskedAccount = method === 'cod'
     ? 'Paiement à la livraison'
-    : (maskedPhone || 'Wave Business');
+    : (maskedPhone || 'Paiement mobile');
 
   // Official Wave Business Checkout API when enabled by admin and WAVE_API_KEY is configured
   const launchSettings = adminDb
@@ -1343,32 +1324,16 @@ app.post('/api/payments/initiate', async (req: Request, res: Response) => {
         return;
       }
     } catch {
-      res.status(502).json({ error: 'Service Wave Business temporairement indisponible' });
+      res.status(502).json({ error: 'Service de paiement mobile temporairement indisponible' });
       return;
     }
   }
 
-  // Merchant Wave Business direct payment link (e.g. https://pay.wave.com/m/...)
-  const validWaveLink = method === 'wave' ? parseSafeWaveBusinessUrl(body.merchantWaveUrl) : null;
-  if (method === 'wave' && validWaveLink) {
-    const launchUrl = new URL(validWaveLink);
-    launchUrl.searchParams.set('amount', String(Math.round(amount)));
-    res.json({
-      mode: 'merchant_link',
-      status: 'pending',
-      providerRef,
-      sessionId: null,
-      checkoutUrl: launchUrl.toString(),
-      maskedAccount,
-    });
-    return;
-  }
-
-  // Sandbox fallback NEVER fakes a succeeded Wave payment!
+  // Sandbox fallback NEVER fakes a succeeded online payment!
   if (method === 'wave') {
     if (IS_PROD) {
       res.status(503).json({
-        error: 'Paiement Wave Business indisponible : WAVE_API_KEY non configurée sur le serveur.',
+        error: 'Paiement mobile en ligne indisponible : clé serveur non configurée.',
       });
       return;
     }
@@ -1405,7 +1370,7 @@ app.get('/api/payments/wave/status/:sessionId', async (req: Request, res: Respon
 
   if (!process.env.WAVE_API_KEY) {
     res.status(503).json({
-      error: 'Vérification Wave Business indisponible : WAVE_API_KEY non configurée sur le serveur.',
+      error: 'Vérification de paiement indisponible : clé serveur non configurée.',
     });
     return;
   }
@@ -1417,7 +1382,7 @@ app.get('/api/payments/wave/status/:sessionId', async (req: Request, res: Respon
       },
     });
     if (!resp.ok) {
-      res.status(502).json({ error: 'Impossible de vérifier le statut Wave Business' });
+      res.status(502).json({ error: 'Impossible de vérifier le statut du paiement en ligne' });
       return;
     }
     const data = (await resp.json()) as {
@@ -1432,7 +1397,7 @@ app.get('/api/payments/wave/status/:sessionId', async (req: Request, res: Respon
       checkoutStatus: data.checkout_status || 'open',
     });
   } catch {
-    res.status(502).json({ error: 'Erreur réseau lors de la vérification Wave Business' });
+    res.status(502).json({ error: 'Erreur réseau lors de la vérification du paiement' });
   }
 });
 
@@ -2177,6 +2142,99 @@ wss.on('connection', (ws) => {
       broadcastOnlineUsers();
     }
   });
+});
+
+const VIDEO_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+async function readLastVideoPublishedMs(db: Firestore, uid: string): Promise<number | null> {
+  let latestMs: number | null = null;
+  try {
+    const userSnap = await db.collection('users').doc(uid).get();
+    const raw = userSnap.data()?.lastVideoPublishedAt;
+    if (raw instanceof Timestamp) {
+      latestMs = raw.toMillis();
+    } else if (typeof raw?.toMillis === 'function') {
+      latestMs = raw.toMillis();
+    } else if (typeof raw === 'number' && Number.isFinite(raw)) {
+      latestMs = raw;
+    }
+  } catch {
+    // ignore and check products
+  }
+  try {
+    const prodSnap = await db
+      .collection('products')
+      .where('ownerId', '==', uid)
+      .where('mediaType', '==', 'video')
+      .limit(20)
+      .get();
+    for (const d of prodSnap.docs) {
+      const created = d.data()?.createdAt;
+      let ms: number | null = null;
+      if (created instanceof Timestamp) {
+        ms = created.toMillis();
+      } else if (typeof created?.toMillis === 'function') {
+        ms = created.toMillis();
+      }
+      if (ms !== null && (latestMs === null || ms > latestMs)) {
+        latestMs = ms;
+      }
+    }
+  } catch {
+    // ignore missing composite index
+  }
+  return latestMs;
+}
+
+app.get('/api/publish/video-status', async (req: Request, res: Response) => {
+  const caller = await requireFirebaseUser(req, res);
+  if (!caller) return;
+  const db = getAdminDb(res);
+  if (!db) return;
+  const admin = await isAdminCaller(db, caller);
+  if (admin) {
+    res.json({ canPublish: true, lastPublishedAtMs: null, nextAllowedAtMs: null });
+    return;
+  }
+  const lastPublishedAtMs = await readLastVideoPublishedMs(db, caller.uid);
+  const now = Date.now();
+  const nextAllowedAtMs = lastPublishedAtMs ? lastPublishedAtMs + VIDEO_COOLDOWN_MS : null;
+  const canPublish = !nextAllowedAtMs || now >= nextAllowedAtMs;
+  res.json({
+    canPublish,
+    lastPublishedAtMs,
+    nextAllowedAtMs: canPublish ? null : nextAllowedAtMs,
+  });
+});
+
+app.post('/api/publish/video-gate', async (req: Request, res: Response) => {
+  const caller = await requireFirebaseUser(req, res);
+  if (!caller) return;
+  const db = getAdminDb(res);
+  if (!db) return;
+  const admin = await isAdminCaller(db, caller);
+  if (admin) {
+    res.json({ allowed: true });
+    return;
+  }
+  const lastPublishedAtMs = await readLastVideoPublishedMs(db, caller.uid);
+  const now = Date.now();
+  if (lastPublishedAtMs && now < lastPublishedAtMs + VIDEO_COOLDOWN_MS) {
+    const nextAllowedAtMs = lastPublishedAtMs + VIDEO_COOLDOWN_MS;
+    const formatted = new Date(nextAllowedAtMs).toLocaleString('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    res.status(429).json({
+      allowed: false,
+      error: `Limite atteinte : 1 vidéo par compte toutes les 24 heures. Prochaine publication autorisée le ${formatted}.`,
+      nextAllowedAtMs,
+    });
+    return;
+  }
+  res.json({ allowed: true });
 });
 
 async function startServer() {

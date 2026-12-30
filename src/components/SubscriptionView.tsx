@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
-  ExternalLink,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -47,7 +46,7 @@ const STATE_META: Record<
   },
   none: {
     label: 'Aucun abonnement actif',
-    description: 'Activez votre essai gratuit ou réglez votre abonnement mensuel Wave Business.',
+    description: 'Activez votre essai gratuit ou contactez l’administration pour activer votre espace commerçant.',
     toneClass: 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700',
   },
 };
@@ -92,13 +91,11 @@ export function SubscriptionView() {
     merchantSubscriptionError,
     refreshMerchantSubscription,
     freeLaunchMode,
-    wavePaymentsEnabled,
     notifyToast,
   } = useApp();
 
   const [history, setHistory] = useState<SubscriptionPayment[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyBanner, setVerifyBanner] = useState<{
     tone: 'success' | 'info' | 'error';
@@ -152,7 +149,7 @@ export function SubscriptionView() {
     if (subReturn === 'error') {
       setVerifyBanner({
         tone: 'error',
-        text: 'Le paiement Wave Business n’a pas abouti ou a été annulé. Aucun montant n’a été validé.',
+        text: 'Le paiement n’a pas abouti ou a été annulé. Aucun montant n’a été validé.',
       });
       cleanUrl();
       return;
@@ -163,7 +160,7 @@ export function SubscriptionView() {
       setVerifying(true);
       setVerifyBanner({
         tone: 'info',
-        text: 'Vérification du paiement auprès de Wave Business en cours...',
+        text: 'Vérification du paiement en cours...',
       });
       void (async () => {
         try {
@@ -195,7 +192,7 @@ export function SubscriptionView() {
           if (resp.ok && data.verified) {
             setVerifyBanner({
               tone: 'success',
-              text: 'Paiement confirmé par le serveur Wave Business ! Votre abonnement est actif pour 30 jours.',
+              text: 'Paiement confirmé par le serveur ! Votre abonnement est actif pour 30 jours.',
             });
             notifyToast('Abonnement CHOP-CONNECT activé pour 30 jours', 'success');
           } else {
@@ -203,7 +200,7 @@ export function SubscriptionView() {
               tone: 'info',
               text:
                 data.error ||
-                `Le paiement n’est pas encore confirmé par Wave Business (statut : ${data.paymentStatus || 'en attente'}). Actualisez dans quelques instants.`,
+                `Le paiement n’est pas encore confirmé (statut : ${data.paymentStatus || 'en attente'}). Actualisez dans quelques instants.`,
             });
           }
           await refreshMerchantSubscription();
@@ -211,7 +208,7 @@ export function SubscriptionView() {
         } catch {
           setVerifyBanner({
             tone: 'error',
-            text: 'Impossible de contacter le serveur pour vérifier le paiement Wave.',
+            text: 'Impossible de contacter le serveur pour vérifier le paiement.',
           });
         } finally {
           setVerifying(false);
@@ -219,52 +216,6 @@ export function SubscriptionView() {
       })();
     }
   }, [firebaseUser, apiAvailable, refreshMerchantSubscription, loadHistory, notifyToast]);
-
-  const handleStartCheckout = async () => {
-    if (!firebaseUser) return;
-    if (freeLaunchMode || !wavePaymentsEnabled) {
-      notifyToast('CHOP-CONNECT est actuellement en mode entièrement gratuit : aucun paiement n’est requis.', 'info');
-      return;
-    }
-    if (!firebaseUser.emailVerified) {
-      notifyToast('Veuillez vérifier votre adresse e-mail avant de payer.', 'info');
-      return;
-    }
-    if (!apiAvailable) {
-      notifyToast('Le serveur de paiement Wave Business n’est pas encore connecté.', 'error');
-      return;
-    }
-    setCheckoutBusy(true);
-    try {
-      const token = await firebaseUser.getIdToken();
-      const resp = await fetch(getApiUrl('/api/subscriptions/wave/checkout'), {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({}), // Amount is strictly server-side
-      });
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        notifyToast('Réponse invalide du serveur de paiement (JSON attendu).', 'error');
-        return;
-      }
-      const data = (await resp.json().catch(() => ({}))) as {
-        wave_launch_url?: string;
-        error?: string;
-      };
-      if (!resp.ok || !data.wave_launch_url) {
-        notifyToast(data.error || 'Impossible de lancer le paiement Wave Business.', 'error');
-        return;
-      }
-      window.location.href = data.wave_launch_url;
-    } catch {
-      notifyToast('Erreur réseau lors de la création de la session Wave Business.', 'error');
-    } finally {
-      setCheckoutBusy(false);
-    }
-  };
 
   if (userProfile?.role !== 'merchant') {
     return (
@@ -350,14 +301,14 @@ export function SubscriptionView() {
               <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">0 % pendant le lancement</p>
             </div>
             <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-900/70 p-3.5">
-              <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Wave Business</p>
+              <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Paiements</p>
               <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">
-                {wavePaymentsEnabled ? 'Prêt (non requis)' : 'Préparé (inactif)'}
+                Paiement à la livraison
               </p>
             </div>
           </div>
           <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
-            Vos données, votre historique et l’infrastructure Firestore / Render restent conservés. Aucune boutique n’est bloquée pour absence de paiement.
+            Vos données, votre historique et l’infrastructure Firestore restent conservés. Aucune boutique n’est bloquée pour absence de paiement.
           </p>
         </section>
       )}
@@ -381,17 +332,9 @@ export function SubscriptionView() {
               Votre période d’essai gratuite est terminée
             </p>
             <p className="text-xs text-amber-900/80 dark:text-amber-200/80">
-              Votre boutique et vos publications sont mises en pause jusqu’à l’activation de votre abonnement mensuel.
+              Votre boutique et vos publications sont mises en pause jusqu’au renouvellement ({formatXOF(priceXof)} / 30 jours) par l’administration.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={checkoutBusy || verifying || !summary?.waveConfigured}
-            onClick={() => void handleStartCheckout()}
-            className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            {checkoutBusy ? 'Redirection Wave...' : `Activer mon abonnement — ${formatXOF(priceXof)}`}
-          </button>
         </div>
       )}
 
@@ -483,7 +426,7 @@ export function SubscriptionView() {
             <p className="text-slate-500 dark:text-slate-400">Dernier paiement enregistré</p>
             {lastPayment ? (
               <p className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                {formatXOF(lastPayment.amount)} via Wave Business · Réf.{' '}
+                {formatXOF(lastPayment.amount)} · Réf.{' '}
                 <span className="font-mono-num">{lastPayment.clientReference}</span>
               </p>
             ) : (
@@ -504,41 +447,8 @@ export function SubscriptionView() {
           )}
         </div>
 
-        {/* Action buttons */}
-        <div className="flex flex-col sm:flex-row gap-3 pt-1">
-          <button
-            type="button"
-            disabled={checkoutBusy || verifying || !apiAvailable || !summary?.waveConfigured || !wavePaymentsEnabled}
-            onClick={() => void handleStartCheckout()}
-            className="flex-1 h-12 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-          >
-            <ExternalLink className="w-4 h-4" />
-            {checkoutBusy
-              ? 'Connexion à Wave Business...'
-              : `PAYER ${formatXOF(priceXof)} AVEC WAVE`}
-          </button>
-
-          <button
-            type="button"
-            disabled={checkoutBusy || verifying || !apiAvailable || !summary?.waveConfigured || !wavePaymentsEnabled}
-            onClick={() => void handleStartCheckout()}
-            className="sm:w-auto h-12 px-5 rounded-xl border border-emerald-600 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-          >
-            <RefreshCw className="w-4 h-4" />
-            RENOUVELER MON ABONNEMENT
-          </button>
-        </div>
-
-        {summary && (!summary.waveConfigured || !wavePaymentsEnabled) && (
-          <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl px-3.5 py-2.5">
-            {!wavePaymentsEnabled
-              ? 'Le paiement automatique Wave Business est préparé techniquement mais reste désactivé par l’administrateur.'
-              : 'Mode 100 % Firestore actif : votre essai gratuit de 7 jours et votre suivi d’abonnement sont gérés par les règles Firestore. Le paiement en ligne automatique Wave Business nécessite un serveur externe configuré avec WAVE_API_KEY.'}
-          </p>
-        )}
-
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Le paiement est vérifié de manière sécurisée côté serveur avant toute activation ou prolongation (+30 jours à partir de la fin actuelle si votre abonnement est encore actif).
+          Le renouvellement de votre abonnement commerçant est géré par l’administration CHOP-CONNECT.
         </p>
       </section>
       )}

@@ -18,6 +18,12 @@ import {
   Smile,
   ChevronDown,
   X,
+  Paperclip,
+  MapPin,
+  Camera,
+  ThumbsUp,
+  Loader2,
+  Store,
 } from 'lucide-react';
 import {
   collection,
@@ -53,6 +59,30 @@ import {
   getSupportedAudioMimeType,
   requestMediaStream,
 } from '../utils/mediaPermissions';
+import { requestBrowserLocation } from './ClientLocationQrCard';
+
+function renderMessageText(text: string): React.ReactNode {
+  const urlRegex = /(https:\/\/[^\s<]+)/g;
+  const parts = text.split(urlRegex);
+  return parts.map((part, i) => {
+    if (/^https:\/\/[^\s<]+$/.test(part)) {
+      const isMaps = part.startsWith('https://maps.google.com/') || part.startsWith('https://www.google.com/maps');
+      return (
+        <a
+          key={i}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-semibold text-emerald-700 dark:text-emerald-300 break-all inline-flex items-center gap-1"
+        >
+          {isMaps && <MapPin className="w-3.5 h-3.5 shrink-0 inline" />}
+          {isMaps ? 'Voir la position GPS' : part}
+        </a>
+      );
+    }
+    return <React.Fragment key={i}>{part}</React.Fragment>;
+  });
+}
 
 const QUICK_EMOJIS = ['👍', '❤️', '😊', '😂', '🙌', '🔥', '✅', '📦', '💰', '🙏', '✨', '👌'];
 
@@ -163,6 +193,9 @@ export function MessagesView() {
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [showProductPicker, setShowProductPicker] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [showContactActions, setShowContactActions] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
   const [contactSearch, setContactSearch] = useState('');
   const [sending, setSending] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -172,6 +205,8 @@ export function MessagesView() {
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const prevLatestCountRef = useRef(0);
   const streamRef = useRef<HTMLDivElement | null>(null);
 
@@ -217,6 +252,14 @@ export function MessagesView() {
     if (!activeConv) return '';
     return activeConv.participantNames?.[otherParticipantId] || activeConv.shopName || 'Interlocuteur';
   }, [activeConv, otherParticipantId]);
+
+  const otherAvatarUrl = useMemo(() => {
+    if (!activeConv) return '';
+    const matched =
+      (activeConv.shopId ? shops.find((s) => s.id === activeConv.shopId) : undefined) ||
+      shops.find((s) => s.ownerId === otherParticipantId);
+    return matched?.logoUrl ? resolveMediaUrl(matched.logoUrl, '') : '';
+  }, [activeConv, shops, otherParticipantId]);
 
   const isOtherBlocked = useMemo(() => {
     if (!otherParticipantId || !userProfile?.blockedUserIds) return false;
@@ -792,6 +835,42 @@ export function MessagesView() {
     }
   };
 
+  const handleSendGpsLocation = async () => {
+    if (!firebaseUser?.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de partager votre position.', 'info');
+      return;
+    }
+    if (isOtherBlocked) {
+      notifyToast('Utilisateur bloqué.', 'error');
+      return;
+    }
+    setShowAttachMenu(false);
+    setLocatingGps(true);
+    try {
+      const coords = await requestBrowserLocation();
+      const mapUrl = `https://maps.google.com/?q=${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}`;
+      await postMessage({
+        type: 'text',
+        text: `Ma position GPS : ${mapUrl}`,
+      });
+      notifyToast('Position GPS envoyée', 'success');
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : 'Localisation impossible', 'error');
+    } finally {
+      setLocatingGps(false);
+    }
+  };
+
+  const handleSendQuickThumbsUp = async () => {
+    if (isOtherBlocked || sending || recordingVoice) return;
+    setSending(true);
+    try {
+      await postMessage({ type: 'text', text: '👍' });
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleBlockToggle = async () => {
     if (!otherParticipantId) return;
     if (!firebaseUser?.emailVerified) {
@@ -940,7 +1019,7 @@ export function MessagesView() {
   }
 
   return (
-    <div className="bg-white dark:bg-slate-900 border-0 md:border border-slate-200 dark:border-slate-800 rounded-none md:rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-9.5rem)] md:min-h-[500px] md:max-h-[820px] lg:h-[680px] shadow-none md:shadow-sm">
+    <div className="bg-white dark:bg-slate-900 border-0 md:border border-slate-200 dark:border-slate-800 rounded-none md:rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 h-[calc(100dvh-3.5rem-4.75rem-env(safe-area-inset-bottom,0px))] md:h-[calc(100dvh-9.5rem)] md:min-h-[500px] md:max-h-[820px] lg:h-[680px] shadow-none md:shadow-sm">
       {/* Conversations / Contacts Sidebar */}
       <aside
         className={`lg:col-span-4 border-r border-slate-200 dark:border-slate-800 flex flex-col min-h-0 bg-white dark:bg-slate-900 ${
@@ -1155,97 +1234,136 @@ export function MessagesView() {
           </div>
         ) : (
           <>
-            {/* WhatsApp-style Chat Header */}
-            <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-[#f0f2f5] dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setActiveConversationId(null)}
-                  className="lg:hidden glass-icon-btn h-9 w-9 -ml-1"
-                  aria-label="Retour aux discussions"
-                >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
+            {/* Minimal Sketch Chat Header: [ ← | (Avatar) Name | Trash ] */}
+            <header className="px-3 sm:px-4 h-14 sm:h-16 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={() => {
+                    setShowContactActions(false);
+                    setActiveConversationId(null);
+                  }}
+                  className="lg:hidden h-10 w-10 -ml-1 rounded-full flex items-center justify-center text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 transition-colors"
+                  aria-label="Retour aux discussions"
+                >
+                  <ArrowLeft className="w-6 h-6" strokeWidth={2.2} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowContactActions((v) => !v)}
+                  title="Options de la discussion (appels, boutique, bloquer)"
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-full pr-2 py-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 transition-colors"
+                >
+                  <div className="relative shrink-0">
+                    {otherAvatarUrl ? (
+                      <img
+                        src={otherAvatarUrl}
+                        alt={otherName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover border-2 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800"
+                      />
+                    ) : (
+                      <div
+                        className={`w-10 h-10 rounded-full ${getAvatarTone(otherParticipantId || otherName)} text-white text-xs font-bold flex items-center justify-center border-2 border-slate-300 dark:border-slate-600`}
+                      >
+                        {getInitials(otherName)}
+                      </div>
+                    )}
+                    {onlineUserIds.includes(otherParticipantId) && (
+                      <span
+                        title="En ligne"
+                        className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                      />
+                    )}
+                  </div>
+                  <span className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                    {otherName}
+                  </span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowContactActions(false);
+                  setConfirmDeleteConvId(activeConv.id);
+                }}
+                title="Supprimer la conversation"
+                aria-label="Supprimer la conversation"
+                className="h-10 w-10 rounded-full flex items-center justify-center text-slate-800 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0 transition-colors"
+              >
+                <Trash2 className="w-5 h-5" strokeWidth={2} />
+              </button>
+            </header>
+
+            {/* Expandable Contact Actions Bar (toggled by tapping avatar/name) */}
+            {showContactActions && (
+              <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-1.5 overflow-x-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowContactActions(false);
                     const matched =
                       (activeConv.shopId ? shops.find((s) => s.id === activeConv.shopId) : undefined) ||
                       shops.find((s) => s.ownerId === otherParticipantId);
                     if (matched) setSelectedShopView(matched);
+                    else notifyToast('Aucune boutique publique associée.', 'info');
                   }}
-                  title="Ouvrir la page publique de la boutique"
-                  className="relative shrink-0 rounded-full hover:opacity-90 transition-opacity"
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <div
-                    className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full ${getAvatarTone(otherParticipantId || otherName)} text-white text-xs font-bold flex items-center justify-center`}
-                  >
-                    {getInitials(otherName)}
-                  </div>
-                  {onlineUserIds.includes(otherParticipantId) && (
-                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-[#f0f2f5] dark:ring-slate-900" />
-                  )}
-                </button>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                    {otherName}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {isOtherBlocked
-                      ? 'Contact bloqué'
-                      : onlineUserIds.includes(otherParticipantId)
-                        ? 'En ligne'
-                        : 'Hors ligne'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => startCall('audio')}
-                  title="Appel audio"
-                  className="glass-icon-btn h-9 w-9"
-                >
-                  <Phone className="w-4 h-4" />
+                  <Store className="w-3.5 h-3.5 text-emerald-600" />
+                  Boutique
                 </button>
                 <button
                   type="button"
-                  onClick={() => startCall('video')}
-                  title="Appel vidéo"
-                  className="glass-icon-btn h-9 w-9"
+                  onClick={() => {
+                    setShowContactActions(false);
+                    startCall('audio');
+                  }}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <Video className="w-4 h-4" />
+                  <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                  Appel
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmDeleteConvId(activeConv.id)}
-                  title="Supprimer ce contact"
-                  aria-label="Supprimer ce contact"
-                  className="glass-icon-btn h-9 w-9 hover:text-rose-600"
+                  onClick={() => {
+                    setShowContactActions(false);
+                    startCall('video');
+                  }}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Video className="w-3.5 h-3.5 text-sky-600" />
+                  Vidéo
                 </button>
                 <button
                   type="button"
-                  onClick={handleBlockToggle}
-                  title={isOtherBlocked ? 'Débloquer' : 'Bloquer'}
-                  className={`glass-icon-btn h-9 w-9 ${
-                    isOtherBlocked ? 'glass-icon-btn-active text-rose-600' : ''
+                  onClick={() => {
+                    setShowContactActions(false);
+                    handleBlockToggle();
+                  }}
+                  className={`px-3 py-2 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 ${
+                    isOtherBlocked
+                      ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
                   }`}
                 >
-                  <Ban className="w-4 h-4" />
+                  <Ban className="w-3.5 h-3.5" />
+                  {isOtherBlocked ? 'Débloquer' : 'Bloquer'}
                 </button>
                 <button
                   type="button"
-                  onClick={handleReportUser}
-                  title="Signaler l'utilisateur"
-                  className="glass-icon-btn h-9 w-9 hover:text-rose-600"
+                  onClick={() => {
+                    setShowContactActions(false);
+                    handleReportUser();
+                  }}
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-rose-600 dark:text-rose-400 inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <ShieldAlert className="w-4 h-4" />
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  Signaler
                 </button>
               </div>
-            </div>
+            )}
 
             {/* Inline Delete Contact Confirmation Banner */}
             {confirmDeleteConvId === activeConv.id && (
@@ -1318,11 +1436,14 @@ export function MessagesView() {
               </div>
             )}
 
-            {/* WhatsApp-style Messages Stream */}
+            {/* Clean Sketch Messages Stream */}
             <div
               ref={streamRef}
               onScroll={handleStreamScroll}
-              className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 space-y-2 bg-[#efeae2] dark:bg-slate-950 bg-[radial-gradient(rgba(15,23,42,0.055)_1px,transparent_1px)] dark:bg-[radial-gradient(rgba(255,255,255,0.035)_1px,transparent_1px)] [background-size:18px_18px] relative"
+              onClick={() => {
+                if (showAttachMenu) setShowAttachMenu(false);
+              }}
+              className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 pb-14 space-y-3 bg-white dark:bg-slate-950 relative"
             >
               {hasMoreMessages && (
                 <div className="flex justify-center mb-2">
@@ -1330,7 +1451,7 @@ export function MessagesView() {
                     type="button"
                     disabled={loadingOlderMessages}
                     onClick={() => void loadOlderMessages()}
-                    className="px-3.5 py-1.5 rounded-full bg-white/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 shadow-sm hover:bg-white disabled:opacity-50"
+                    className="px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 shadow-xs hover:bg-slate-200/70 disabled:opacity-50"
                   >
                     {loadingOlderMessages ? 'Chargement...' : 'Charger les messages précédents'}
                   </button>
@@ -1338,12 +1459,12 @@ export function MessagesView() {
               )}
               {messages.length === 0 && (
                 <div className="py-12 flex justify-center">
-                  <div className="px-5 py-3 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/70 dark:border-slate-800 text-center space-y-1 shadow-xs max-w-xs">
+                  <div className="px-5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-center space-y-1 max-w-xs">
                     <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                       Discussion avec {otherName}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Envoyez un message, une photo, une note vocale ou une fiche produit.
+                      Envoyez un message, une photo, votre position GPS ou une fiche produit.
                     </p>
                   </div>
                 </div>
@@ -1356,23 +1477,72 @@ export function MessagesView() {
                 const prevMsg = idx > 0 ? messages[idx - 1] : null;
                 const dayKey = getDayKey(msg.createdAt);
                 const showDateSep = !prevMsg || getDayKey(prevMsg.createdAt) !== dayKey;
+                const isPureThumbsUp = msg.type === 'text' && (msg.text || '').trim() === '👍' && !msg.mediaUrl;
                 return (
                   <React.Fragment key={msg.id}>
                     {showDateSep && (
                       <div className="flex justify-center my-3">
-                        <span className="px-3 py-1 rounded-lg bg-white/90 dark:bg-slate-900 text-[11px] font-medium text-slate-600 dark:text-slate-300 shadow-xs border border-slate-200/50 dark:border-slate-800">
+                        <span className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-900 text-[11px] font-medium text-slate-500 dark:text-slate-400 border border-slate-200/70 dark:border-slate-800">
                           {formatDayLabel(msg.createdAt)}
                         </span>
                       </div>
                     )}
-                    <div className={`flex ${mine ? 'justify-end' : 'justify-start'} group`}>
+                    {isPureThumbsUp ? (
+                      <div className={`flex ${mine ? 'justify-end' : 'justify-start'} group items-end gap-1.5`}>
+                        <div className="flex flex-col items-end">
+                          <span className="text-4xl leading-none select-none py-0.5" role="img" aria-label="Pouce levé">
+                            👍
+                          </span>
+                          <div className="flex items-center gap-1 mt-0.5">
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(msg.id)}
+                                aria-label="Supprimer le message"
+                                className="p-0.5 text-slate-400 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                            <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                              {formatBubbleTime(msg.createdAt) || formatRelativeDate(msg.createdAt)}
+                            </span>
+                            {mine && (
+                              <CheckCheck
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  isPeerRead ? 'text-sky-500' : 'text-slate-400'
+                                }`}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                    <div className={`flex ${mine ? 'justify-end pr-2' : 'justify-start pl-2'} group`}>
                       <div
-                        className={`max-w-[85%] sm:max-w-[68%] rounded-2xl px-3 py-2 text-sm space-y-1.5 shadow-xs ${
+                        className={`relative max-w-[82%] sm:max-w-[66%] rounded-xl px-3.5 py-2.5 text-sm space-y-1.5 ${
                           mine
-                            ? 'bg-[#d9fdd3] dark:bg-emerald-900/90 text-slate-900 dark:text-slate-100 rounded-tr-sm'
-                            : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-tl-sm border border-slate-200/60 dark:border-slate-800'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/75 text-slate-900 dark:text-slate-100 rounded-tr-none border border-emerald-200 dark:border-emerald-800/80 shadow-xs'
+                            : 'bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-tl-none border border-slate-300/80 dark:border-slate-700 shadow-xs'
                         }`}
                       >
+                        {/* Pointed speech bubble tail visible on mobile and desktop */}
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -top-px w-2.5 h-2.5 ${
+                            mine
+                              ? '-right-2 bg-emerald-200 dark:bg-emerald-800/80 [clip-path:polygon(0_0,100%_0,0_100%)]'
+                              : '-left-2 bg-slate-300/80 dark:bg-slate-700 [clip-path:polygon(0_0,100%_0,100%_100%)]'
+                          }`}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`absolute top-0 w-2 h-2 ${
+                            mine
+                              ? '-right-[5px] bg-emerald-50 dark:bg-emerald-950/75 [clip-path:polygon(0_0,100%_0,0_100%)]'
+                              : '-left-[5px] bg-slate-50 dark:bg-slate-900 [clip-path:polygon(0_0,100%_0,100%_100%)]'
+                          }`}
+                        />
                         {msg.type === 'image' && msg.mediaUrl && (
                           <button
                             type="button"
@@ -1445,7 +1615,11 @@ export function MessagesView() {
                             )}
                           </div>
                         )}
-                        {msg.text && <p className="leading-relaxed break-words whitespace-pre-wrap">{msg.text}</p>}
+                        {msg.text && (
+                          <p className={`leading-relaxed break-words whitespace-pre-wrap ${msg.text.trim() === '👍' ? 'text-3xl leading-none py-0.5' : ''}`}>
+                            {renderMessageText(msg.text)}
+                          </p>
+                        )}
                         <div className="flex items-center justify-end gap-2 pt-0.5">
                           {canDelete && (
                             isConfirmingDelete ? (
@@ -1492,6 +1666,7 @@ export function MessagesView() {
                         </div>
                       </div>
                     </div>
+                    )}
                   </React.Fragment>
                 );
               })}
@@ -1560,96 +1735,214 @@ export function MessagesView() {
               </div>
             )}
 
-            {/* WhatsApp-style Message Composer */}
+            {/* Hidden file inputs for Paperclip menu */}
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              disabled={uploadingMedia || isOtherBlocked}
+              className="hidden"
+              onChange={(e) => {
+                setShowAttachMenu(false);
+                void handleMediaAttach(e);
+              }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*,video/*"
+              capture="environment"
+              disabled={uploadingMedia || isOtherBlocked}
+              className="hidden"
+              onChange={(e) => {
+                setShowAttachMenu(false);
+                void handleMediaAttach(e);
+              }}
+            />
+
+            {/* Floating Quick Thumbs-Up matching sketch (right side above composer) */}
+            {!textDraft.trim() && !recordingVoice && !showAttachMenu && !showEmojiPicker && !showProductPicker && !showScrollBottom && (
+              <button
+                type="button"
+                onClick={() => void handleSendQuickThumbsUp()}
+                disabled={sending || isOtherBlocked}
+                aria-label="Envoyer un pouce"
+                title="Envoyer 👍"
+                className="absolute right-4 bottom-[4.35rem] z-10 w-11 h-11 rounded-full bg-white/95 dark:bg-slate-900/95 border border-slate-300 dark:border-slate-700 shadow-sm flex items-center justify-center text-slate-900 dark:text-slate-100 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 hover:border-emerald-400 active:scale-90 transition-all disabled:opacity-45"
+              >
+                <ThumbsUp className="w-5 h-5" strokeWidth={2.2} />
+              </button>
+            )}
+
+            {/* Floating Vertical Paperclip Popover matching sketch's red 3-icon callout */}
+            {showAttachMenu && (
+              <div className="absolute right-3 sm:right-4 bottom-[4.35rem] z-30 flex flex-col gap-2 p-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl">
+                <button
+                  type="button"
+                  disabled={uploadingMedia || isOtherBlocked}
+                  onClick={() => photoInputRef.current?.click()}
+                  title="Photo / Galerie"
+                  aria-label="Envoyer une photo"
+                  className="flex items-center gap-2.5 pr-2 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors disabled:opacity-50"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-2 border-rose-400/70 dark:border-rose-600 flex items-center justify-center shrink-0">
+                    <ImagePlus className="w-5 h-5" />
+                  </span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">Photo</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={locatingGps || isOtherBlocked}
+                  onClick={() => void handleSendGpsLocation()}
+                  title="Position GPS"
+                  aria-label="Envoyer ma position GPS"
+                  className="flex items-center gap-2.5 pr-2 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors disabled:opacity-50"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-2 border-rose-400/70 dark:border-rose-600 flex items-center justify-center shrink-0">
+                    {locatingGps ? <Loader2 className="w-5 h-5 animate-spin" /> : <MapPin className="w-5 h-5" />}
+                  </span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">Position</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={uploadingMedia || isOtherBlocked}
+                  onClick={() => cameraInputRef.current?.click()}
+                  title="Caméra / Vidéo"
+                  aria-label="Prendre une photo ou vidéo"
+                  className="flex items-center gap-2.5 pr-2 rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors disabled:opacity-50"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-2 border-rose-400/70 dark:border-rose-600 flex items-center justify-center shrink-0">
+                    <Camera className="w-5 h-5" />
+                  </span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">Caméra</span>
+                </button>
+
+                <div className="h-px bg-slate-200 dark:bg-slate-800 mx-1" />
+
+                <button
+                  type="button"
+                  disabled={isOtherBlocked}
+                  onClick={() => {
+                    setShowAttachMenu(false);
+                    setShowProductPicker((v) => !v);
+                    setShowEmojiPicker(false);
+                  }}
+                  title="Partager un produit"
+                  aria-label="Partager un produit"
+                  className="flex items-center gap-2.5 pr-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 flex items-center justify-center shrink-0">
+                    <Package className="w-5 h-5" />
+                  </span>
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">Produit</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={uploadingMedia || isOtherBlocked}
+                  onClick={() => {
+                    setShowAttachMenu(false);
+                    toggleVoiceRecord();
+                  }}
+                  title="Note vocale"
+                  aria-label="Enregistrer un message vocal"
+                  className="flex items-center gap-2.5 pr-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 flex items-center justify-center shrink-0">
+                    <Mic className="w-5 h-5" />
+                  </span>
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">Vocal</span>
+                </button>
+              </div>
+            )}
+
+            {/* Pure Sketch Pill Composer: [ 😊 | Message... | 📎 ] */}
             <form
               onSubmit={handleSendText}
-              className="px-2 sm:px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] md:py-2 bg-[#f0f2f5] dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1 sm:gap-2 shrink-0"
+              className="px-3 sm:px-4 py-2.5 bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-2 shrink-0"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setShowEmojiPicker((v) => !v);
-                  setShowProductPicker(false);
-                }}
-                disabled={isOtherBlocked}
-                title="Emojis"
-                className={`glass-icon-btn h-8 w-8 disabled:opacity-50 ${
-                  showEmojiPicker ? 'glass-icon-btn-active' : ''
-                }`}
-              >
-                <Smile className="w-4 h-4" />
-              </button>
+              <div className="flex-1 min-w-0 flex items-center gap-1 rounded-full border-2 border-slate-400/70 dark:border-slate-600 bg-white dark:bg-slate-950 px-1.5 h-12 shadow-xs focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-500/20 transition-colors">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEmojiPicker((v) => !v);
+                    setShowAttachMenu(false);
+                    setShowProductPicker(false);
+                  }}
+                  disabled={isOtherBlocked}
+                  aria-label="Emojis"
+                  title="Emojis"
+                  className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 ${
+                    showEmojiPicker
+                      ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Smile className="w-5 h-5" strokeWidth={2} />
+                </button>
 
-              <label
-                title="Envoyer photo ou vidéo"
-                className={`glass-icon-btn h-8 w-8 ${
-                  uploadingMedia || isOtherBlocked ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
-                }`}
-              >
-                <ImagePlus className="w-4 h-4" />
                 <input
-                  type="file"
-                  accept="image/*,video/*"
-                  disabled={uploadingMedia || isOtherBlocked}
-                  className="hidden"
-                  onChange={handleMediaAttach}
+                  type="text"
+                  value={textDraft}
+                  onChange={(e) => setTextDraft(e.target.value)}
+                  disabled={isOtherBlocked || recordingVoice}
+                  placeholder={
+                    isOtherBlocked
+                      ? 'Contact bloqué'
+                      : recordingVoice
+                        ? `Vocal (${voiceSeconds}s)...`
+                        : 'Message...'
+                  }
+                  className="flex-1 min-w-0 bg-transparent text-sm px-1.5 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                 />
-              </label>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setShowProductPicker((v) => !v);
-                  setShowEmojiPicker(false);
-                }}
-                disabled={isOtherBlocked}
-                title="Envoyer un lien produit"
-                className={`glass-icon-btn h-8 w-8 disabled:opacity-50 ${
-                  showProductPicker ? 'glass-icon-btn-active' : ''
-                }`}
-              >
-                <Package className="w-4 h-4" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAttachMenu((v) => !v);
+                    setShowEmojiPicker(false);
+                    setShowProductPicker(false);
+                  }}
+                  disabled={uploadingMedia || locatingGps || isOtherBlocked}
+                  aria-label="Joindre un fichier ou la position"
+                  title="Photo, Position, Caméra, Produit, Vocal"
+                  className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 ${
+                    showAttachMenu
+                      ? 'bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400'
+                      : 'text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {uploadingMedia || locatingGps ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Paperclip className="w-5 h-5" strokeWidth={2.2} />
+                  )}
+                </button>
+              </div>
 
-              <input
-                type="text"
-                value={textDraft}
-                onChange={(e) => setTextDraft(e.target.value)}
-                disabled={isOtherBlocked || recordingVoice}
-                placeholder={
-                  isOtherBlocked
-                    ? 'Contact bloqué'
-                    : recordingVoice
-                      ? `Enregistrement vocal (${voiceSeconds}s)...`
-                      : 'Écrire un message...'
-                }
-                className="flex-1 min-w-0 h-10 sm:h-11 px-4 text-sm rounded-full border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
-              />
-
-              <button
-                type="button"
-                onClick={toggleVoiceRecord}
-                disabled={uploadingMedia || isOtherBlocked}
-                aria-label={recordingVoice ? 'Arrêter et envoyer vocal' : 'Message vocal'}
-                title={recordingVoice ? 'Arrêter et envoyer vocal' : 'Message vocal'}
-                className={`h-10 sm:h-11 px-2.5 gap-1 disabled:opacity-50 ${
-                  recordingVoice
-                    ? 'rounded-full bg-rose-600 text-white border border-white/25 inline-flex items-center justify-center animate-pulse'
-                    : 'glass-icon-btn w-10 sm:w-11'
-                }`}
-              >
-                {recordingVoice ? <Square className="w-4 h-4" /> : <Mic className="w-5 h-5" />}
-                {recordingVoice && <span className="text-[11px] font-mono-num pr-1">{voiceSeconds}s</span>}
-              </button>
-
-              <button
-                type="submit"
-                disabled={sending || !textDraft.trim() || isOtherBlocked || recordingVoice}
-                aria-label="Envoyer"
-                className="h-10 w-10 sm:h-11 sm:w-11 flex items-center justify-center rounded-full bg-emerald-600 hover:bg-emerald-700 text-white border border-white/25 disabled:opacity-45 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_4px_14px_rgba(16,185,129,0.28)]"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+              {recordingVoice ? (
+                <button
+                  type="button"
+                  onClick={toggleVoiceRecord}
+                  aria-label="Arrêter et envoyer vocal"
+                  title="Arrêter et envoyer vocal"
+                  className="h-11 px-3.5 gap-1.5 rounded-full bg-rose-600 text-white border border-white/25 inline-flex items-center justify-center shrink-0"
+                >
+                  <Square className="w-4 h-4" />
+                  <span className="text-[11px] font-mono-num">{voiceSeconds}s</span>
+                </button>
+              ) : textDraft.trim() ? (
+                <button
+                  type="submit"
+                  disabled={sending || !textDraft.trim() || isOtherBlocked}
+                  aria-label="Envoyer"
+                  className="h-11 w-11 flex items-center justify-center rounded-full bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-45 shrink-0 shadow-sm transition-transform active:scale-95"
+                >
+                  <Send className="w-4.5 h-4.5" />
+                </button>
+              ) : null}
             </form>
           </>
         )}

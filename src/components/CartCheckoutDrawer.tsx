@@ -4,12 +4,9 @@ import {
   Trash2,
   Plus,
   Minus,
-  Smartphone,
   Truck,
   CheckCircle2,
   ShoppingBag,
-  ExternalLink,
-  RefreshCw,
   Navigation,
   MapPin,
 } from 'lucide-react';
@@ -30,6 +27,7 @@ import {
 } from '../utils/format';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
 import type { GeoCoords } from './ClientLocationQrCard';
+import { generateUniqueOrderReceiptCode } from '../utils/orderReceipt';
 
 export function CartCheckoutDrawer() {
   const {
@@ -45,33 +43,24 @@ export function CartCheckoutDrawer() {
     shops,
     firestoreProductIds,
     effectiveCommissionRate,
-    freeLaunchMode,
-    wavePaymentsEnabled,
     notifyToast,
     setActiveTab,
-    userPreferences,
   } = useApp();
 
   const [buyerName, setBuyerName] = useState(userProfile?.displayName || firebaseUser?.displayName || '');
   const [buyerPhone, setBuyerPhone] = useState(userProfile?.phone || '+221 77 ');
   const [deliveryCity, setDeliveryCity] = useState(userProfile?.city || 'Dakar');
   const [deliveryAddress, setDeliveryAddress] = useState(userProfile?.address || '');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    freeLaunchMode && !wavePaymentsEnabled
-      ? 'cod'
-      : userPreferences.defaultPaymentMethod === 'cod'
-        ? 'cod'
-        : 'wave',
-  );
-  const [paymentPhone, setPaymentPhone] = useState(userProfile?.phone || '77');
+  const [paymentMethod] = useState<PaymentMethod>('cod');
+  const [paymentPhone] = useState(userProfile?.phone || '');
   const [submitting, setSubmitting] = useState(false);
-  const [verifyingOrderId, setVerifyingOrderId] = useState<string | null>(null);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
   const [deliveryCoords, setDeliveryCoords] = useState<GeoCoords | null>(null);
   const [locatingGps, setLocatingGps] = useState(false);
   const [confirmedOrders, setConfirmedOrders] = useState<
     {
       orderId: string;
+      receiptCode: string;
       paymentId: string;
       providerRef: string;
       method: PaymentMethod;
@@ -104,16 +93,10 @@ export function CartCheckoutDrawer() {
   }, [firebaseUser?.uid]);
 
   useEffect(() => {
-    setPaymentMethod(userPreferences.defaultPaymentMethod === 'cod' ? 'cod' : 'wave');
-  }, [userPreferences.defaultPaymentMethod]);
-
-  useEffect(() => {
     if (userProfile) {
       if (userProfile.displayName) setBuyerName(userProfile.displayName);
       if (userProfile.phone) {
-        const nextPhone = userProfile.phone;
-        setBuyerPhone(nextPhone);
-        setPaymentPhone((prev) => (prev === '77' || !prev ? nextPhone : prev));
+        setBuyerPhone(userProfile.phone);
       }
       if (userProfile.city) setDeliveryCity(userProfile.city);
       if (userProfile.address) setDeliveryAddress(userProfile.address);
@@ -329,6 +312,7 @@ export function CartCheckoutDrawer() {
       const idToken = await firebaseUser.getIdToken().catch(() => null);
       const createdOrders: {
         orderId: string;
+        receiptCode: string;
         paymentId: string;
         providerRef: string;
         method: PaymentMethod;
@@ -353,9 +337,10 @@ export function CartCheckoutDrawer() {
         const shopTotal = shopSubtotal + shopDelivery;
         const shopCommission = Math.round(shopSubtotal * effectiveCommissionRate);
         const orderId = sanitizeId(`ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+        const receiptCode = generateUniqueOrderReceiptCode(orderId);
         const paymentId = sanitizeId(`pay_${orderId}`);
 
-        // Call server payment API (Wave Business / COD), with static-host fallback for GitHub Pages
+        // Call server payment API (COD), with static-host fallback for GitHub Pages
         let payData: {
           mode?: string;
           status?: 'pending' | 'succeeded';
@@ -378,9 +363,8 @@ export function CartCheckoutDrawer() {
               body: JSON.stringify({
                 orderId,
                 amount: shopTotal,
-                method: paymentMethod,
+                method: 'cod',
                 phoneMasked: paymentPhone,
-                merchantWaveUrl: shop?.waveBusinessUrl || '',
               }),
             });
             const ct = payResp.headers.get('content-type') || '';
@@ -402,39 +386,14 @@ export function CartCheckoutDrawer() {
         }
 
         if (useStaticFallback) {
-          const refPrefix = paymentMethod === 'wave' ? 'WVB' : 'COD';
-          const fallbackRef = `SC-${refPrefix}-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
-          const rawDigits = paymentPhone.replace(/\D/g, '');
-          const maskedAccount =
-            paymentMethod === 'cod'
-              ? 'Paiement à la livraison'
-              : rawDigits.length >= 4
-                ? `${rawDigits.slice(0, 2)}***${rawDigits.slice(-2)}`
-                : 'Wave Business';
-
-          let merchantLink: string | null = null;
-          if (paymentMethod === 'wave' && shop?.waveBusinessUrl) {
-            try {
-              const parsed = new URL(shop.waveBusinessUrl.trim());
-              if (
-                parsed.protocol === 'https:' &&
-                (parsed.hostname === 'pay.wave.com' || parsed.hostname === 'checkout.wave.com')
-              ) {
-                parsed.searchParams.set('amount', String(Math.round(shopTotal)));
-                merchantLink = parsed.toString();
-              }
-            } catch {
-              merchantLink = null;
-            }
-          }
-
+          const fallbackRef = `SC-COD-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
           payData = {
-            mode: merchantLink ? 'merchant_link' : 'sandbox',
-            status: paymentMethod === 'cod' || merchantLink ? 'pending' : 'succeeded',
+            mode: 'sandbox',
+            status: 'pending',
             providerRef: fallbackRef,
             sessionId: null,
-            checkoutUrl: merchantLink,
-            maskedAccount,
+            checkoutUrl: null,
+            maskedAccount: 'Paiement à la livraison',
           };
         }
 
@@ -446,6 +405,7 @@ export function CartCheckoutDrawer() {
         const orderRef = doc(db, 'orders', orderId);
         batch.set(orderRef, {
           id: orderId,
+          receiptCode,
           buyerId: firebaseUser.uid,
           buyerName: cleanName,
           buyerPhone: cleanPhone,
@@ -468,8 +428,8 @@ export function CartCheckoutDrawer() {
           deliveryFee: shopDelivery,
           commissionAmount: shopCommission,
           totalAmount: shopTotal,
-          paymentMethod,
-          paymentStatus: payData.status === 'succeeded' ? 'paid' : 'pending',
+          paymentMethod: 'cod',
+          paymentStatus: 'pending',
           paymentId,
           orderStatus: 'pending',
           createdAt: serverTimestamp(),
@@ -544,15 +504,16 @@ export function CartCheckoutDrawer() {
         }
         createdOrders.push({
           orderId,
+          receiptCode,
           paymentId,
           providerRef: payData.providerRef || `SC-${orderId.slice(-8).toUpperCase()}`,
-          method: paymentMethod,
+          method: 'cod',
           amount: shopTotal,
           shopName: shopName || 'Boutique',
           mode: payData.mode || 'sandbox',
-          checkoutUrl: payData.checkoutUrl || null,
-          sessionId: payData.sessionId || null,
-          paid: payData.status === 'succeeded',
+          checkoutUrl: null,
+          sessionId: null,
+          paid: false,
           deliveryAddress: cleanAddr,
           deliveryCity: cleanCity,
           deliveryLat: effectiveCoords?.lat,
@@ -572,15 +533,10 @@ export function CartCheckoutDrawer() {
       }
 
       setConfirmedOrders(createdOrders);
-      const hasPendingCheckout = createdOrders.some((o) => Boolean(o.checkoutUrl));
       notifyToast(
-        hasPendingCheckout
-          ? createdOrders.length > 1
-            ? `${createdOrders.length} commandes créées — finalisez chaque paiement via Wave Business`
-            : 'Commande créée — finalisez votre paiement via Wave Business'
-          : createdOrders.length > 1
-            ? `${createdOrders.length} commandes validées et confirmées !`
-            : 'Commande validée et paiement confirmé !',
+        createdOrders.length > 1
+          ? `${createdOrders.length} commandes confirmées !`
+          : 'Commande confirmée avec succès !',
         'success',
       );
     } catch (err) {
@@ -641,139 +597,35 @@ export function CartCheckoutDrawer() {
                 <CheckCircle2 className="w-8 h-8" />
               </div>
               <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                {confirmedOrders.some((o) => o.method === 'wave' && !o.paid)
-                  ? confirmedOrders.length > 1
-                    ? 'Finaliser vos paiements Wave Business'
-                    : 'Finaliser avec Wave Business'
-                  : confirmedOrders.length > 1
-                    ? `${confirmedOrders.length} commandes confirmées`
-                    : 'Commande confirmée'}
+                {confirmedOrders.length > 1
+                  ? `${confirmedOrders.length} commandes confirmées`
+                  : 'Commande confirmée'}
               </h3>
 
               <div className="space-y-3 text-left">
-                {confirmedOrders.map((ord) => {
-                  const isVerifyingThis = verifyingOrderId === ord.orderId;
-                  return (
-                    <div
-                      key={ord.orderId}
-                      className={`p-4 rounded-2xl border space-y-3 ${
-                        ord.method === 'wave'
-                          ? 'border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/30'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                            {ord.shopName}
-                          </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
-                            Réf : {ord.providerRef}
-                          </p>
-                        </div>
-                        <span className="text-xs font-mono-num font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                          {formatXOF(ord.amount)}
-                        </span>
-                      </div>
-
-                      {ord.method === 'wave' ? (
-                        <>
-                          <p className="text-xs text-slate-600 dark:text-slate-300">
-                            {ord.paid
-                              ? 'Paiement Wave Business validé et enregistré sur votre commande.'
-                              : 'Ouvrez Wave Business pour régler cette boutique puis confirmez la validation ci-dessous.'}
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            {ord.checkoutUrl && (
-                              <a
-                                href={ord.checkoutUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex-1 min-w-[180px] px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
-                              >
-                                <span>Payer sur Wave Business</span>
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
-                            )}
-                            {!ord.paid && (
-                              <button
-                                type="button"
-                                disabled={isVerifyingThis}
-                                onClick={async () => {
-                                  setVerifyingOrderId(ord.orderId);
-                                  try {
-                                    if (ord.mode === 'live' && ord.sessionId && hasApiBackend()) {
-                                      const token = await firebaseUser?.getIdToken().catch(() => null);
-                                      const stResp = await fetch(
-                                        getApiUrl(`/api/payments/wave/status/${encodeURIComponent(ord.sessionId)}`),
-                                        {
-                                          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-                                        },
-                                      );
-                                      const stData = (await stResp.json()) as {
-                                        paymentStatus?: string;
-                                        error?: string;
-                                      };
-                                      if (!stResp.ok) throw new Error(stData.error || 'Vérification impossible');
-                                      if (stData.paymentStatus !== 'succeeded') {
-                                        notifyToast('Paiement encore en attente sur Wave Business.', 'info');
-                                        return;
-                                      }
-                                    }
-                                    try {
-                                      const waveBatch = writeBatch(db);
-                                      waveBatch.update(doc(db, 'orders', ord.orderId), {
-                                        paymentStatus: 'paid',
-                                        updatedAt: serverTimestamp(),
-                                      });
-                                      waveBatch.update(doc(db, 'payments', ord.paymentId), {
-                                        status: 'succeeded',
-                                        updatedAt: serverTimestamp(),
-                                      });
-                                      await waveBatch.commit();
-                                    } catch (fsErr) {
-                                      logFirestoreError(fsErr, OperationType.UPDATE, `orders/${ord.orderId}`);
-                                      notifyToast(
-                                        getFriendlyErrorMessage(fsErr, 'Impossible de mettre à jour le statut de paiement.'),
-                                        'error',
-                                      );
-                                      return;
-                                    }
-                                    setConfirmedOrders((prev) =>
-                                      prev.map((item) =>
-                                        item.orderId === ord.orderId ? { ...item, paid: true } : item,
-                                      ),
-                                    );
-                                    notifyToast('Paiement Wave Business confirmé !', 'success');
-                                  } catch (err) {
-                                    notifyToast(
-                                      getFriendlyErrorMessage(err, 'Erreur lors de la vérification Wave'),
-                                      'error',
-                                    );
-                                  } finally {
-                                    setVerifyingOrderId(null);
-                                  }
-                                }}
-                                className="flex-1 min-w-[180px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
-                              >
-                                <RefreshCw className={`w-3.5 h-3.5 ${isVerifyingThis ? 'animate-spin' : ''}`} />
-                                <span>
-                                  {ord.mode === 'live'
-                                    ? 'Vérifier le paiement Wave'
-                                    : 'Confirmer le paiement Wave'}
-                                </span>
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <p className="text-xs text-slate-600 dark:text-slate-300">
-                          Paiement à la livraison enregistré pour cette boutique.
+                {confirmedOrders.map((ord) => (
+                  <div
+                    key={ord.orderId}
+                    className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                          {ord.shopName}
                         </p>
-                      )}
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+                          Reçu : {ord.receiptCode} · Réf : {ord.providerRef}
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono-num font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        {formatXOF(ord.amount)}
+                      </span>
                     </div>
-                  );
-                })}
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Paiement à la livraison enregistré pour cette boutique.
+                    </p>
+                  </div>
+                ))}
               </div>
 
               <div className="text-left">
@@ -968,70 +820,24 @@ export function CartCheckoutDrawer() {
 
                 <div className="pt-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 mb-2.5">
-                    Moyen de paiement (Sénégal)
+                    Moyen de paiement
                   </h3>
-                  <div className="space-y-2">
-                    {(['wave', 'cod'] as PaymentMethod[]).map((method) => {
-                      const info = PAYMENT_METHOD_LABELS[method];
-                      const active = paymentMethod === method;
-                      return (
-                        <button
-                          key={method}
-                          type="button"
-                          onClick={() => setPaymentMethod(method)}
-                          className={`w-full flex items-center justify-between p-3 rounded-xl border text-left transition-colors ${
-                            active
-                              ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/40'
-                              : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            {method === 'cod' ? (
-                              <Truck className="w-4 h-4 text-slate-700 dark:text-slate-300" />
-                            ) : (
-                              <Smartphone className="w-4 h-4 text-emerald-600" />
-                            )}
-                            <div>
-                              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                {info.label}
-                              </p>
-                              <p className="text-xs text-slate-500 dark:text-slate-400">
-                                {info.subtitle}
-                              </p>
-                            </div>
-                          </div>
-                          <span
-                            className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                              active ? 'border-emerald-600' : 'border-slate-300 dark:border-slate-600'
-                            }`}
-                          >
-                            {active && <span className="w-2 h-2 rounded-full bg-emerald-600" />}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {paymentMethod === 'wave' && (
-                    <div className="mt-3 space-y-2">
-                      {freeLaunchMode && !wavePaymentsEnabled && (
-                        <p className="text-[11px] text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-900 rounded-xl px-3 py-2">
-                          Phase de lancement gratuite : la redirection automatique Wave Business est en préparation et reste désactivée. Aucun frais plateforme n’est prélevé.
+                  <div className="w-full flex items-center justify-between p-3 rounded-xl border border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/40 text-left">
+                    <div className="flex items-center gap-3">
+                      <Truck className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {PAYMENT_METHOD_LABELS.cod.label}
                         </p>
-                      )}
-                      <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                        Numéro {PAYMENT_METHOD_LABELS.wave.label} (seul le format masqué est conservé)
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        value={paymentPhone}
-                        onChange={(e) => setPaymentPhone(e.target.value)}
-                        placeholder="77 123 45 67"
-                        className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      />
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {PAYMENT_METHOD_LABELS.cod.subtitle}
+                        </p>
+                      </div>
                     </div>
-                  )}
+                    <span className="w-4 h-4 rounded-full border-2 border-emerald-600 flex items-center justify-center shrink-0">
+                      <span className="w-2 h-2 rounded-full bg-emerald-600" />
+                    </span>
+                  </div>
                 </div>
               </form>
             </>

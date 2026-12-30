@@ -26,8 +26,9 @@ import {
   Unlock,
   MapPin,
   CheckCircle2,
+  Clock,
 } from 'lucide-react';
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
 import { PRODUCT_CATEGORIES } from '../types/shopconnect';
@@ -37,7 +38,9 @@ import {
   DEFAULT_PRODUCT_PLACEHOLDER,
   DEFAULT_SHOP_PLACEHOLDER,
   formatXOF,
+  getApiUrl,
   getFriendlyErrorMessage,
+  hasApiBackend,
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
@@ -52,6 +55,12 @@ import {
 import { hashPhoneSha256 } from '../utils/contactMatch';
 import { getMediaErrorMessage, getSupportedVideoMimeType, requestMediaStream } from '../utils/mediaPermissions';
 import { computeVideoUnlockStatus } from '../utils/videoUnlock';
+import {
+  computeVideoCooldownStatus,
+  formatNextVideoAllowedTime,
+  formatRemainingDuration,
+} from '../utils/videoCooldown';
+import { WaveProgressRing } from './WaveProgressRing';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
 
 export function PublishView() {
@@ -74,6 +83,57 @@ export function PublishView() {
     openSubscriptionTab,
     notifyToast,
   } = useApp();
+
+  const [serverLastVideoMs, setServerLastVideoMs] = useState<number | null>(null);
+  const [cooldownNowMs, setCooldownNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!firebaseUser || isAdmin || !hasApiBackend()) {
+      setServerLastVideoMs(null);
+      return;
+    }
+    let cancelled = false;
+    firebaseUser
+      .getIdToken()
+      .then((token) =>
+        fetch(getApiUrl('/api/publish/video-status'), {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      )
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data: { lastPublishedAtMs?: number | null } | null) => {
+        if (!cancelled && data && typeof data.lastPublishedAtMs === 'number' && Number.isFinite(data.lastPublishedAtMs)) {
+          setServerLastVideoMs(data.lastPublishedAtMs);
+        }
+      })
+      .catch(() => {
+        // Firestore rules + client cooldown remain active even if API probe fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, isAdmin, products.length]);
+
+  const videoCooldown = useMemo(
+    () =>
+      computeVideoCooldownStatus({
+        products,
+        ownerId: firebaseUser?.uid,
+        lastVideoPublishedAt: userProfile?.lastVideoPublishedAt,
+        serverLastVideoMs,
+        isAdmin,
+        nowMs: cooldownNowMs,
+      }),
+    [products, firebaseUser?.uid, userProfile?.lastVideoPublishedAt, serverLastVideoMs, isAdmin, cooldownNowMs],
+  );
+
+  useEffect(() => {
+    if (videoCooldown.canPublish) return;
+    const id = window.setInterval(() => setCooldownNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, [videoCooldown.canPublish]);
+
+  const isServicesAccount = !isAdmin && userProfile?.accountCategory === 'services';
 
   const videoUnlock = useMemo(
     () =>
@@ -340,6 +400,13 @@ export function PublishView() {
       );
       return;
     }
+    if (!editingId && !videoCooldown.canPublish) {
+      notifyToast(
+        `Limite atteinte : 1 vidéo toutes les 24 h. Prochaine vidéo autorisée le ${videoCooldown.nextAllowedLabel}.`,
+        'info',
+      );
+      return;
+    }
     if (typeof MediaRecorder === 'undefined') {
       notifyToast('L’enregistrement vidéo n’est pas pris en charge sur ce navigateur.', 'error');
       return;
@@ -522,6 +589,13 @@ export function PublishView() {
       );
       return;
     }
+    if (expected === 'video' && !editingId && !videoCooldown.canPublish) {
+      notifyToast(
+        `Limite atteinte : 1 vidéo toutes les 24 h. Prochaine vidéo autorisée le ${videoCooldown.nextAllowedLabel}.`,
+        'info',
+      );
+      return;
+    }
 
     if (expected === 'image' && imageUrls.length >= 3) {
       notifyToast('Maximum 3 photos par publication.', 'info');
@@ -563,6 +637,13 @@ export function PublishView() {
       if (!videoUnlock.unlocked) {
         notifyToast(
           `Publication vidéo verrouillée : atteignez ${videoUnlock.minLikes} « J’aime » et ${videoUnlock.minClients} clients.`,
+          'info',
+        );
+        return;
+      }
+      if (!editingId && !videoCooldown.canPublish) {
+        notifyToast(
+          `Limite atteinte : 1 vidéo toutes les 24 h. Prochaine vidéo autorisée le ${videoCooldown.nextAllowedLabel}.`,
           'info',
         );
         return;
@@ -725,12 +806,20 @@ export function PublishView() {
     const cleanAudioUrl = clampStr(audioUrl, 300);
     const finalMediaType: 'image' | 'video' = cleanVideoUrl ? 'video' : 'image';
 
-    if (finalMediaType === 'video' && !videoUnlock.unlocked) {
-      const existingProd = editingId ? products.find((p) => p.id === editingId) : null;
-      const unchangedVideo = Boolean(existingProd && existingProd.videoUrl === cleanVideoUrl);
-      if (!unchangedVideo) {
+    const existingProd = editingId ? products.find((p) => p.id === editingId) : null;
+    const isUnchangedExistingVideo = Boolean(existingProd && existingProd.videoUrl === cleanVideoUrl);
+
+    if (finalMediaType === 'video' && !isUnchangedExistingVideo) {
+      if (!videoUnlock.unlocked) {
         notifyToast(
           `Publication vidéo verrouillée : atteignez ${videoUnlock.minLikes} « J’aime » et ${videoUnlock.minClients} clients.`,
+          'error',
+        );
+        return;
+      }
+      if (!videoCooldown.canPublish) {
+        notifyToast(
+          `Limite atteinte : 1 vidéo par compte toutes les 24 h. Prochaine publication autorisée le ${videoCooldown.nextAllowedLabel}.`,
           'error',
         );
         return;
@@ -751,10 +840,45 @@ export function PublishView() {
     setUploadPercent(35);
     setUploadStepLabel(editingId ? 'Mise à jour de la publication...' : 'Préparation et vérification des médias...');
     try {
+      // Server-side 24h video publish gate check before writing
+      if (finalMediaType === 'video' && !isUnchangedExistingVideo && !isAdmin && hasApiBackend()) {
+        try {
+          const token = await firebaseUser.getIdToken();
+          const gateResp = await fetch(getApiUrl('/api/publish/video-gate'), {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+          });
+          if (gateResp.status === 429) {
+            const gateData = (await gateResp.json().catch(() => ({}))) as {
+              error?: string;
+              nextAllowedAtMs?: number;
+            };
+            if (typeof gateData.nextAllowedAtMs === 'number' && Number.isFinite(gateData.nextAllowedAtMs)) {
+              setServerLastVideoMs(gateData.nextAllowedAtMs - 24 * 60 * 60 * 1000);
+            }
+            const nextLabel = gateData.nextAllowedAtMs
+              ? formatNextVideoAllowedTime(gateData.nextAllowedAtMs)
+              : videoCooldown.nextAllowedLabel;
+            const msg =
+              gateData.error ||
+              `Limite atteinte : 1 vidéo toutes les 24 h${nextLabel ? ` (prochaine autorisée le ${nextLabel})` : ''}.`;
+            setUploadOverlayStatus('error');
+            setUploadOverlayError(msg);
+            notifyToast(msg, 'error');
+            return;
+          }
+        } catch {
+          // Graceful fallback: Firestore rules still enforce 24h limit atomically below
+        }
+      }
+
       setUploadPercent(70);
       setUploadStepLabel('Enregistrement dans la base CHOP-CONNECT...');
       if (editingId) {
-        await updateDoc(doc(db, 'products', editingId), {
+        const updatePayload = {
           title: cleanTitle,
           description: clampStr(description, 1200),
           price: numPrice,
@@ -774,14 +898,26 @@ export function PublishView() {
           status: numStock > 0 ? 'active' : 'out_of_stock',
           shopName: safeShopName,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (finalMediaType === 'video' && !isUnchangedExistingVideo && !isAdmin) {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'products', editingId), updatePayload);
+          batch.update(doc(db, 'users', firebaseUser.uid), {
+            lastVideoPublishedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+          setServerLastVideoMs(Date.now());
+        } else {
+          await updateDoc(doc(db, 'products', editingId), updatePayload);
+        }
         setUploadPercent(100);
         setUploadStepLabel('Produit mis à jour avec succès !');
         setUploadOverlayStatus('done');
         notifyToast('Produit mis à jour', 'success');
       } else {
         const prodId = sanitizeId(`prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
-        await setDoc(doc(db, 'products', prodId), {
+        const createPayload = {
           id: prodId,
           shopId: myShop.id,
           ownerId: firebaseUser.uid,
@@ -810,7 +946,20 @@ export function PublishView() {
           status: numStock > 0 ? 'active' : 'out_of_stock',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (finalMediaType === 'video' && !isAdmin) {
+          // Atomic batch guarantees users/{uid}.lastVideoPublishedAt is checked by Firestore rules
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'products', prodId), createPayload);
+          batch.update(doc(db, 'users', firebaseUser.uid), {
+            lastVideoPublishedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+          setServerLastVideoMs(Date.now());
+        } else {
+          await setDoc(doc(db, 'products', prodId), createPayload);
+        }
         setUploadPercent(100);
         setUploadStepLabel('Publication terminée et visible sur CHOP-CONNECT !');
         setUploadOverlayStatus('done');
@@ -937,7 +1086,7 @@ export function PublishView() {
               : 'Votre abonnement mensuel a expiré'}
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Pour continuer à créer votre boutique, publier des produits ou modifier vos prix et stocks, activez votre abonnement mensuel Wave Business ({formatXOF(priceXof)} / 30 jours).
+          Pour continuer à créer votre boutique, publier des produits ou modifier vos prix et stocks, activez votre abonnement mensuel ({formatXOF(priceXof)} / 30 jours).
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
           <button
@@ -953,6 +1102,36 @@ export function PublishView() {
             className="px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             Voir mon profil
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isServicesAccount && !myShop) {
+    return (
+      <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
+        <Store className="w-10 h-10 text-emerald-600 mx-auto" />
+        <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+          Compte configuré en catégorie Services
+        </h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Pour garantir la séparation des profils sur CHOP-CONNECT, un compte « SERVICES » ne peut pas ouvrir de boutique ni publier de produits de la catégorie « COMMERCE ». Gérez votre annonce depuis l’espace Services (SVC).
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('profil')}
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+          >
+            Accéder à mon profil
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('accueil')}
+            className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            Retour à l’accueil
           </button>
         </div>
       </div>
@@ -1261,7 +1440,7 @@ export function PublishView() {
               />
             </label>
 
-            {videoUnlock.unlocked ? (
+            {videoUnlock.unlocked && (videoCooldown.canPublish || editingId) ? (
               <label
                 className={`col-span-2 sm:col-span-1 min-w-0 min-h-[46px] px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 hover:bg-emerald-50 hover:border-emerald-300 dark:hover:bg-emerald-950/40 dark:hover:border-emerald-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-2 transition-colors ${
                   uploadingMedia ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
@@ -1276,6 +1455,22 @@ export function PublishView() {
                   onChange={(e) => handleGalleryUpload(e, 'video')}
                 />
               </label>
+            ) : videoUnlock.unlocked ? (
+              <button
+                type="button"
+                onClick={() =>
+                  notifyToast(
+                    `1 vidéo toutes les 24 h. Prochaine publication autorisée le ${videoCooldown.nextAllowedLabel}.`,
+                    'info',
+                  )
+                }
+                className="col-span-2 sm:col-span-1 min-w-0 min-h-[46px] px-2.5 py-2.5 rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/30 text-xs font-semibold text-sky-800 dark:text-sky-300 inline-flex items-center justify-center gap-1.5"
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate tabular-nums">
+                  {formatRemainingDuration(videoCooldown.remainingMs)}
+                </span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -1293,22 +1488,30 @@ export function PublishView() {
             )}
           </div>
 
-          {/* Video Unlock Progress Status */}
+          {/* Video Unlock & 24h Cooldown Status */}
           <div
             className={`rounded-xl border p-3.5 space-y-2.5 ${
-              videoUnlock.unlocked
+              videoUnlock.unlocked && videoCooldown.canPublish
                 ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/25'
-                : 'border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20'
+                : videoUnlock.unlocked
+                  ? 'border-sky-200 dark:border-sky-900 bg-sky-50/60 dark:bg-sky-950/25'
+                  : 'border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20'
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
-                {videoUnlock.unlocked ? (
+                {videoUnlock.unlocked && videoCooldown.canPublish ? (
                   <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                ) : videoUnlock.unlocked ? (
+                  <Clock className="w-3.5 h-3.5 text-sky-600" />
                 ) : (
                   <Lock className="w-3.5 h-3.5 text-amber-600" />
                 )}
-                Publication vidéo : {videoUnlock.unlocked ? 'Débloquée' : 'Verrouillée'}
+                {videoUnlock.unlocked
+                  ? videoCooldown.canPublish
+                    ? 'Publication vidéo : Disponible (1 / 24 h)'
+                    : 'Publication vidéo en attente (1 / 24 h)'
+                  : 'Publication vidéo : Verrouillée'}
               </span>
               {!videoUnlock.unlocked && (
                 <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
@@ -1316,6 +1519,32 @@ export function PublishView() {
                 </span>
               )}
             </div>
+
+            {videoUnlock.unlocked && !videoCooldown.canPublish && (
+              <div className="flex items-center gap-3.5 pt-1">
+                <WaveProgressRing
+                  percent={videoCooldown.elapsedPct}
+                  size={68}
+                  tone="sky"
+                />
+                <div className="min-w-0 space-y-1 text-xs">
+                  <p className="font-bold text-slate-900 dark:text-slate-100">
+                    Prochaine vidéo autorisée le{' '}
+                    <span className="tabular-nums text-sky-700 dark:text-sky-300">
+                      {videoCooldown.nextAllowedLabel}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Temps restant :{' '}
+                    <span className="font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      {formatRemainingDuration(videoCooldown.remainingMs)}
+                    </span>{' '}
+                    · Limite appliquée côté serveur.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
@@ -1408,7 +1637,7 @@ export function PublishView() {
                   <Camera className="w-4 h-4" />
                   Capturer
                 </button>
-                {videoUnlock.unlocked &&
+                {videoUnlock.unlocked && (videoCooldown.canPublish || editingId) &&
                   (!recordingVideo ? (
                     <button
                       type="button"

@@ -27,7 +27,6 @@ export function ShopSettingsCard() {
   const [shopDepartment, setShopDepartment] = useState(myShop?.department || '');
   const [shopCommune, setShopCommune] = useState(myShop?.commune || myShop?.city || '');
   const [shopQuartier, setShopQuartier] = useState(myShop?.quartier || '');
-  const [shopWaveUrl, setShopWaveUrl] = useState(myShop?.waveBusinessUrl || '');
   const [savingShop, setSavingShop] = useState(false);
 
   useEffect(() => {
@@ -42,7 +41,6 @@ export function ShopSettingsCard() {
       setShopDepartment(myShop.department || depts[0] || '');
       setShopCommune(myShop.commune || myShop.city || '');
       setShopQuartier(myShop.quartier || '');
-      setShopWaveUrl(myShop.waveBusinessUrl || '');
     }
   }, [myShop]);
 
@@ -59,22 +57,6 @@ export function ShopSettingsCard() {
     if (!firebaseUser.emailVerified) {
       notifyToast('Veuillez vérifier votre e-mail avant de modifier votre boutique.', 'info');
       return;
-    }
-    const cleanWaveUrl = clampStr(shopWaveUrl, 300);
-    if (cleanWaveUrl) {
-      try {
-        const parsed = new URL(cleanWaveUrl);
-        if (
-          parsed.protocol !== 'https:' ||
-          (parsed.hostname !== 'pay.wave.com' && parsed.hostname !== 'checkout.wave.com')
-        ) {
-          notifyToast('Le lien Wave Business doit commencer par https://pay.wave.com/', 'error');
-          return;
-        }
-      } catch {
-        notifyToast('Lien Wave Business invalide (ex : https://pay.wave.com/m/boutique)', 'error');
-        return;
-      }
     }
     const cleanName = clampStr(shopName || myShop.name, 80);
     if (cleanName.length < 2) {
@@ -104,7 +86,6 @@ export function ShopSettingsCard() {
         commune: clampStr(shopCommune || resolvedCity, 80),
         quartier: clampStr(shopQuartier, 80),
         ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
-        waveBusinessUrl: cleanWaveUrl,
         updatedAt: serverTimestamp(),
       });
       notifyToast('Paramètres et localisation de la boutique enregistrés', 'success');
@@ -213,18 +194,6 @@ export function ShopSettingsCard() {
             </option>
           ))}
         </select>
-      </div>
-      <div>
-        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-          Lien marchand Wave Business (optionnel)
-        </label>
-        <input
-          type="url"
-          value={shopWaveUrl}
-          onChange={(e) => setShopWaveUrl(e.target.value)}
-          placeholder="https://pay.wave.com/m/votre-boutique"
-          className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-        />
       </div>
       <textarea
         rows={2}

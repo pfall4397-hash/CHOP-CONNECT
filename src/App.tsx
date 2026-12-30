@@ -51,6 +51,7 @@ function MainShell() {
     notifications,
     toasts,
     dismissToast,
+    dismissAllToasts,
   } = useApp();
 
   const showPublishNav = canPublish;
@@ -67,7 +68,7 @@ function MainShell() {
   const lastScrollYRef = useRef(0);
 
   useEffect(() => {
-    setMobileNavVisible(activeTab !== 'messages');
+    setMobileNavVisible(true);
     lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
   }, [activeTab]);
 
@@ -97,7 +98,7 @@ function MainShell() {
 
   useEffect(() => {
     if (activeTab === 'messages') {
-      setMobileNavVisible(false);
+      setMobileNavVisible(true);
       return;
     }
     const handleScroll = () => {
@@ -215,7 +216,7 @@ function MainShell() {
       <main
         className={`flex-1 w-full min-w-0 overflow-x-clip ${
           activeTab === 'messages'
-            ? 'p-0 md:px-5 lg:px-6 md:py-6 md:pb-10'
+            ? 'p-0 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:px-5 lg:px-6 md:py-6 md:pb-10'
             : 'px-3 sm:px-5 lg:px-6 py-4 sm:py-6 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:pb-10'
         }`}
       >
@@ -230,7 +231,7 @@ function MainShell() {
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800 py-4 px-6 text-xs text-slate-500 dark:text-slate-400">
         <div className="w-full flex items-center justify-between gap-4">
           <span>© {new Date().getFullYear()} SHOP CONNECT</span>
-          <span>Wave Business · Paiement à la livraison</span>
+          <span>Paiement à la livraison</span>
         </div>
       </footer>
 
@@ -259,7 +260,7 @@ function MainShell() {
                   onClick={() => setActiveTab(tab.id)}
                   className={`relative glass-pill-item flex-1 min-h-[40px] px-2 flex items-center justify-center gap-1 text-[12px] whitespace-nowrap ${
                     active
-                      ? 'glass-pill-active font-bold'
+                      ? 'bg-emerald-600/20 dark:bg-emerald-500/25 text-emerald-900 dark:text-emerald-100 border border-emerald-600/35 dark:border-emerald-400/35 font-bold'
                       : 'font-medium text-slate-700 dark:text-slate-100/85'
                   }`}
                 >
@@ -281,7 +282,9 @@ function MainShell() {
             className={`glass-icon-btn h-12 w-12 ${
               mobileNavVisible ? 'pointer-events-auto' : 'pointer-events-none'
             } ${
-              activeTab === 'publier' ? 'glass-icon-btn-active' : ''
+              activeTab === 'publier'
+                ? 'glass-icon-btn-active'
+                : 'bg-amber-500/15 dark:bg-amber-500/20 border-amber-500/40 text-amber-800 dark:text-amber-200'
             }`}
           >
             <PlusSquare className="w-[21px] h-[21px]" />
@@ -323,6 +326,17 @@ function MainShell() {
 
       {/* Toast Stack */}
       <div className="fixed bottom-24 md:bottom-6 left-3 right-3 sm:left-auto sm:right-4 z-50 space-y-2 sm:max-w-sm pointer-events-none">
+        {toasts.length > 1 && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={dismissAllToasts}
+              className="pointer-events-auto px-3 py-1 rounded-full bg-slate-900/90 dark:bg-slate-100/95 text-white dark:text-slate-900 text-[11px] font-semibold border border-white/20 shadow-md hover:opacity-90 transition-opacity"
+            >
+              Tout fermer ({toasts.length})
+            </button>
+          </div>
+        )}
         {toasts.map((t) => (
           <div
             key={t.id}
