@@ -33,6 +33,8 @@ import {
   Play,
   Wrench,
   Mail,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -1125,33 +1127,6 @@ export function ProfileView() {
       {/* Tab Contents */}
       {subTab === 'orders' && canBuy && (
         <div className="space-y-4">
-          <ClientLocationQrCard
-            title="QR Code de localisation client"
-            subtitle="Partagez ce QR Code avec le livreur ou la boutique pour qu’ils trouvent votre position exacte."
-            lat={clientGeo?.lat}
-            lng={clientGeo?.lng}
-            address={address || userProfile?.address}
-            city={city || userProfile?.city}
-            locating={locatingClient}
-            onCaptureGps={async () => {
-              setLocatingClient(true);
-              try {
-                const coords = await requestBrowserLocation();
-                setClientGeo(coords);
-                try {
-                  localStorage.setItem(`shopconnect_client_geo_${firebaseUser.uid}`, JSON.stringify(coords));
-                } catch {
-                  // ignore storage errors
-                }
-                notifyToast('Position GPS enregistrée sur votre QR Code !', 'success');
-              } catch (err) {
-                notifyToast(err instanceof Error ? err.message : 'Localisation impossible', 'error');
-              } finally {
-                setLocatingClient(false);
-              }
-            }}
-          />
-
           {myPurchases.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-500">
               Vous n’avez pas encore passé de commande.
@@ -2281,683 +2256,525 @@ export function ProfileView() {
       )}
 
       {subTab === 'settings' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <PWAInstallButton variant="settings" />
-          {/* Apparence & Thème */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Sun className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-base font-bold">Apparence</h3>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setThemeMode('light');
-                  if (firebaseUser.emailVerified) {
-                    void updateUserProfile({ themePreference: 'light' });
-                  }
-                }}
-                className={`p-3.5 rounded-xl border text-left transition-colors flex items-center gap-3 ${
-                  theme === 'light'
-                    ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30'
-                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                }`}
-              >
-                <Sun className="w-5 h-5 text-amber-500 shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold">Clair</p>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setThemeMode('dark');
-                  if (firebaseUser.emailVerified) {
-                    void updateUserProfile({ themePreference: 'dark' });
-                  }
-                }}
-                className={`p-3.5 rounded-xl border text-left transition-colors flex items-center gap-3 ${
-                  theme === 'dark'
-                    ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30'
-                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                }`}
-              >
-                <Moon className="w-5 h-5 text-indigo-400 shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold">Sombre</p>
-                </div>
-              </button>
-            </div>
-          </section>
-
-          {/* Paiement par défaut */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-base font-bold">Paiement par défaut</h3>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {(['cod'] as PaymentMethod[]).map((method) => {
-                const active = userPreferences.defaultPaymentMethod === method;
-                const info = PAYMENT_METHOD_LABELS[method];
-                return (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => {
-                      updateUserPreferences({ defaultPaymentMethod: method });
-                      notifyToast(`Paiement favori : ${info.label}`, 'success');
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 ${
-                      active
-                        ? 'border-emerald-600 bg-emerald-50/60 dark:bg-emerald-950/30'
-                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold truncate">{info.label}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{info.subtitle}</p>
-                    </div>
-                    {active && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Service client */}
-          <section className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                <Phone className="w-5 h-5" />
+        <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          {/* Colonne 1 : Préférences + Appareil */}
+          <div className="space-y-5">
+            {/* Préférences */}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-5 pt-4 pb-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Préférences</h3>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Service client
-                </h3>
-                <p className="text-sm font-mono-num font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
-                  78 968 16 83
-                </p>
-              </div>
-            </div>
-            <a
-              href="tel:+221789681683"
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Phone className="w-4 h-4" />
-              Contacter le service client
-            </a>
-          </section>
-
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <Store className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  {myShop ? 'Gérer ma boutique & mon tableau de bord' : 'Ouvrir ma boutique commerçant'}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Votre compte unifié permet d’acheter et de vendre librement sur CHOP-CONNECT.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => (myShop ? setSubTab('merchant') : setActiveTab('publier'))}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Store className="w-4 h-4" />
-              {myShop ? 'Ouvrir mon tableau de bord' : 'Créer ma boutique'}
-            </button>
-          </section>
-
-          {/* Rapprochement sécurisé des contacts (opt-in) */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4 lg:col-span-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1 min-w-0">
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                  <Users className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Découvrir les commerçants de mes contacts (optionnel)</span>
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Confidentialité stricte : vos numéros sont hachés localement (SHA-256) sur cet appareil. Aucun carnet d’adresses brut n’est envoyé, stocké ni exposé.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={contactBusy}
-                  onClick={async () => {
-                    setContactBusy(true);
-                    try {
-                      saveContactMatchConsent(true);
-                      setContactConsent(true);
-                      if (supportsContactPickerApi()) {
-                        const res = await pickAndHashContacts();
-                        refreshMatchedContactHashes();
-                        notifyToast(
-                          res.addedCount > 0
-                            ? `${res.addedCount} contact(s) rapproché(s) localement de façon sécurisée.`
-                            : 'Aucun nouveau numéro sélectionné.',
-                          res.addedCount > 0 ? 'success' : 'info',
-                        );
-                      } else {
-                        setShowManualPhones(true);
-                        notifyToast(
-                          'Votre navigateur ne propose pas le sélecteur de contacts. Saisissez les numéros ci-dessous.',
-                          'info',
-                        );
-                      }
-                    } catch (err) {
-                      notifyToast(getFriendlyErrorMessage(err, 'Accès aux contacts annulé.'), 'info');
-                    } finally {
-                      setContactBusy(false);
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  {supportsContactPickerApi() ? 'Autoriser et choisir des contacts' : 'Ajouter des numéros'}
-                </button>
-                {(contactConsent || matchedContactHashes.size > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearContactMatchData();
-                      setContactConsent(false);
-                      setShowManualPhones(false);
-                      setManualPhonesInput('');
-                      refreshMatchedContactHashes();
-                      notifyToast('Empreintes de contacts supprimées de cet appareil.', 'info');
-                    }}
-                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                  >
-                    Retirer
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {matchedContactHashes.size > 0 && (
-              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                {matchedContactHashes.size} empreinte(s) SHA-256 active(s) uniquement sur votre appareil pour le fil intelligent.
-              </p>
-            )}
-
-            {(showManualPhones || !supportsContactPickerApi()) && (
-              <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                <input
-                  type="text"
-                  value={manualPhonesInput}
-                  onChange={(e) => setManualPhonesInput(e.target.value)}
-                  placeholder="Numéros séparés par des virgules (ex : 77 123 45 67, 78 ...)"
-                  className="flex-1 min-w-0 px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                />
-                <button
-                  type="button"
-                  disabled={contactBusy || !manualPhonesInput.trim()}
-                  onClick={async () => {
-                    setContactBusy(true);
-                    try {
-                      saveContactMatchConsent(true);
-                      setContactConsent(true);
-                      const res = await addManualPhonesToHashes(manualPhonesInput);
-                      setManualPhonesInput('');
-                      refreshMatchedContactHashes();
-                      notifyToast(`${res.addedCount} numéro(s) haché(s) localement.`, 'success');
-                    } catch {
-                      notifyToast('Impossible de traiter ces numéros.', 'error');
-                    } finally {
-                      setContactBusy(false);
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 disabled:opacity-50 shrink-0"
-                >
-                  Hacher & activer
-                </button>
-              </div>
-            )}
-          </section>
-
-          <ShopSettingsCard />
-
-          {isAdmin && (
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                    Administration
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Gérer les boutiques, utilisateurs, signalements et abonnements.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSubTab('admin')}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                Ouvrir l’administration
-              </button>
-            </section>
-          )}
-
-          {/* Déconnexion */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 lg:col-span-2">
-            <div className="space-y-0.5">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                Session
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connecté en tant que {firebaseUser.email}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={logout}
-              className="min-h-[42px] px-5 py-2 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <LogOut className="w-4 h-4" />
-              Déconnexion
-            </button>
-          </section>
-
-          {/* Autorisation des notifications */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4 lg:col-span-2">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                  <Bell className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Autorisation des notifications</span>
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Recevez des alertes pour vos messages, commandes et nouveaux produits des boutiques suivies.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={permBusy !== null || notificationPermission === 'unsupported'}
-                onClick={async () => {
-                  setPermBusy('notifications');
-                  try {
-                    await requestNotificationPermission();
-                  } finally {
-                    setPermBusy(null);
-                  }
-                }}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold shrink-0 transition-colors disabled:opacity-50 ${
-                  notificationPermission === 'granted'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                }`}
-              >
-                {permBusy === 'notifications'
-                  ? 'Activation...'
-                  : notificationPermission === 'granted'
-                    ? 'Notifications autorisées'
-                    : notificationPermission === 'denied'
-                      ? 'Notifications bloquées'
-                      : notificationPermission === 'unsupported'
-                        ? 'Indisponible'
-                        : 'Autoriser les notifications'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-              {(
-                [
-                  {
-                    key: 'messages' as const,
-                    label: 'Messages',
-                    desc: 'Nouveaux messages reçus',
-                    icon: MessageSquare,
-                    enabled: notificationPrefs.messages,
-                  },
-                  {
-                    key: 'orders' as const,
-                    label: 'Commandes',
-                    desc: 'Nouvelles commandes et statuts',
-                    icon: ShoppingBag,
-                    enabled: notificationPrefs.orders,
-                  },
-                  {
-                    key: 'followedProducts' as const,
-                    label: 'Boutiques suivies',
-                    desc: 'Nouveau produit publié',
-                    icon: Store,
-                    enabled: notificationPrefs.followedProducts,
-                  },
-                ]
-              ).map((pref) => {
-                const Icon = pref.icon;
-                return (
-                  <button
-                    key={pref.key}
-                    type="button"
-                    aria-pressed={pref.enabled}
-                    onClick={() => updateNotificationPrefs({ [pref.key]: !pref.enabled })}
-                    className={`flex items-center justify-between gap-2.5 p-3 rounded-xl border text-left transition-colors ${
-                      pref.enabled
-                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30'
-                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          pref.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
-                        }`}
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {pref.label}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {pref.desc}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                        pref.enabled
-                          ? 'bg-emerald-600 text-white'
-                          : 'border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {/* Thème */}
+                <div className="px-5 py-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {theme === 'dark' ? (
+                      <Moon className="w-4 h-4 text-indigo-400 shrink-0" />
+                    ) : (
+                      <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                    <span className="text-sm font-medium text-slate-800 dark:text-slate-100">Thème</span>
+                  </div>
+                  <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setThemeMode('light');
+                        if (firebaseUser.emailVerified) {
+                          void updateUserProfile({ themePreference: 'light' });
+                        }
+                      }}
+                      className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                        theme === 'light'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      {pref.enabled && <Check className="w-3 h-3" />}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Autorisations appareil (Caméra, Micro, Appels, GPS) */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 lg:col-span-2">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Camera className="w-4 h-4 text-emerald-600" />
-                  <h3 className="text-base font-bold">Autorisations appareil</h3>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={permBusy !== null}
-                onClick={async () => {
-                  setPermBusy('all');
-                  try {
-                    await probeMediaPermission('both');
-                    setPermStates((prev) => ({ ...prev, camera: 'granted', microphone: 'granted' }));
-                    notifyToast('Caméra, microphone et appels autorisés !', 'success');
-                  } catch (err) {
-                    const msg = err instanceof Error ? err.message : 'Autorisation refusée';
-                    notifyToast(msg, 'error');
-                    const [cam, mic] = await Promise.all([
-                      querySinglePermission('camera'),
-                      querySinglePermission('microphone'),
-                    ]);
-                    setPermStates((prev) => ({
-                      ...prev,
-                      camera: cam === 'unknown' ? 'denied' : cam,
-                      microphone: mic === 'unknown' ? 'denied' : mic,
-                    }));
-                  } finally {
-                    setPermBusy(null);
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
-              >
-                {permBusy === 'all' ? 'Demande en cours...' : 'Tout autoriser (Caméra & Micro)'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {(
-                [
-                  {
-                    id: 'notifications' as const,
-                    label: 'Notifications',
-                    desc: 'Messages, commandes & nouveaux produits suivis',
-                    icon: Bell,
-                    state: notificationPermission,
-                    onRequest: async () => {
-                      setPermBusy('notifications');
-                      try {
-                        await requestNotificationPermission();
-                      } finally {
-                        setPermBusy(null);
-                      }
-                    },
-                  },
-                  {
-                    id: 'camera' as const,
-                    label: 'Caméra',
-                    desc: 'Photos & vidéos produits, appels vidéo',
-                    icon: Camera,
-                    state: permStates.camera,
-                    onRequest: async () => {
-                      setPermBusy('camera');
-                      try {
-                        await probeMediaPermission('camera');
-                        setPermStates((prev) => ({ ...prev, camera: 'granted' }));
-                        notifyToast('Caméra autorisée !', 'success');
-                      } catch (err) {
-                        setPermStates((prev) => ({ ...prev, camera: 'denied' }));
-                        notifyToast(err instanceof Error ? err.message : 'Caméra refusée', 'error');
-                      } finally {
-                        setPermBusy(null);
-                      }
-                    },
-                  },
-                  {
-                    id: 'microphone' as const,
-                    label: 'Microphone',
-                    desc: 'Notes vocales & appels audio/vidéo',
-                    icon: Mic,
-                    state: permStates.microphone,
-                    onRequest: async () => {
-                      setPermBusy('microphone');
-                      try {
-                        await probeMediaPermission('microphone');
-                        setPermStates((prev) => ({ ...prev, microphone: 'granted' }));
-                        notifyToast('Microphone autorisé !', 'success');
-                      } catch (err) {
-                        setPermStates((prev) => ({ ...prev, microphone: 'denied' }));
-                        notifyToast(err instanceof Error ? err.message : 'Microphone refusé', 'error');
-                      } finally {
-                        setPermBusy(null);
-                      }
-                    },
-                  },
-                  {
-                    id: 'all' as const,
-                    label: 'Appels audio/vidéo',
-                    desc: 'Appels directs WebRTC (Apple, Android, PC)',
-                    icon: Phone,
-                    state:
-                      permStates.camera === 'granted' && permStates.microphone === 'granted'
-                        ? ('granted' as PermissionStatusState)
-                        : permStates.camera === 'denied' || permStates.microphone === 'denied'
-                          ? ('denied' as PermissionStatusState)
-                          : ('prompt' as PermissionStatusState),
-                    onRequest: async () => {
-                      setPermBusy('all');
-                      try {
-                        await probeMediaPermission('both');
-                        setPermStates((prev) => ({ ...prev, camera: 'granted', microphone: 'granted' }));
-                        notifyToast('Appels audio & vidéo autorisés !', 'success');
-                      } catch (err) {
-                        notifyToast(err instanceof Error ? err.message : 'Accès appels refusé', 'error');
-                        const [cam, mic] = await Promise.all([
-                          querySinglePermission('camera'),
-                          querySinglePermission('microphone'),
-                        ]);
-                        setPermStates((prev) => ({
-                          ...prev,
-                          camera: cam === 'unknown' ? 'denied' : cam,
-                          microphone: mic === 'unknown' ? 'denied' : mic,
-                        }));
-                      } finally {
-                        setPermBusy(null);
-                      }
-                    },
-                  },
-                  {
-                    id: 'geolocation' as const,
-                    label: 'Localisation GPS',
-                    desc: 'QR Code client & point de livraison',
-                    icon: MapPin,
-                    state: permStates.geolocation,
-                    onRequest: async () => {
-                      setPermBusy('geolocation');
-                      try {
-                        const coords = await requestBrowserLocation();
-                        setClientGeo(coords);
-                        try {
-                          localStorage.setItem(`shopconnect_client_geo_${firebaseUser.uid}`, JSON.stringify(coords));
-                        } catch {
-                          // ignore storage errors
+                      <Sun className="w-3.5 h-3.5" />
+                      Clair
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setThemeMode('dark');
+                        if (firebaseUser.emailVerified) {
+                          void updateUserProfile({ themePreference: 'dark' });
                         }
-                        setPermStates((prev) => ({ ...prev, geolocation: 'granted' }));
-                        notifyToast('Localisation GPS autorisée !', 'success');
-                      } catch (err) {
-                        setPermStates((prev) => ({ ...prev, geolocation: 'denied' }));
-                        notifyToast(err instanceof Error ? err.message : 'GPS refusé', 'error');
-                      } finally {
-                        setPermBusy(null);
-                      }
-                    },
-                  },
-                ]
-              ).map((item) => {
-                const Icon = item.icon;
-                const statusText =
-                  item.state === 'granted'
-                    ? 'Autorisée'
-                    : item.state === 'denied'
-                      ? 'Bloquée'
-                      : item.state === 'unsupported'
-                        ? 'Indisponible'
-                        : 'À autoriser';
-                const statusTone =
-                  item.state === 'granted'
-                    ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60'
-                    : item.state === 'denied'
-                      ? 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50'
-                      : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800';
-                return (
-                  <div
-                    key={item.label}
-                    className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold">
-                          <Icon className="w-3.5 h-3.5 text-emerald-600" />
-                          {item.label}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${statusTone}`}>
-                          {statusText}
-                        </span>
+                      }}
+                      className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                        theme === 'dark'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Moon className="w-3.5 h-3.5" />
+                      Sombre
+                    </button>
+                  </div>
+                </div>
+
+                {/* Notifications */}
+                <div className="px-5 py-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Bell className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Notifications</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {notificationPermission === 'granted'
+                            ? 'Activées'
+                            : notificationPermission === 'denied'
+                              ? 'Bloquées dans le navigateur'
+                              : notificationPermission === 'unsupported'
+                                ? 'Indisponibles'
+                                : 'Désactivées'}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{item.desc}</p>
                     </div>
                     <button
                       type="button"
-                      disabled={permBusy !== null || item.state === 'unsupported'}
-                      onClick={() => void item.onRequest()}
-                      className="w-full py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                      disabled={permBusy !== null || notificationPermission === 'unsupported'}
+                      onClick={async () => {
+                        setPermBusy('notifications');
+                        try {
+                          await requestNotificationPermission();
+                        } finally {
+                          setPermBusy(null);
+                        }
+                      }}
+                      className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+                        notificationPermission === 'granted'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      }`}
                     >
-                      {permBusy === item.id ? 'Activation...' : item.state === 'granted' ? 'Vérifier à nouveau' : 'Autoriser'}
+                      {permBusy === 'notifications'
+                        ? '...'
+                        : notificationPermission === 'granted'
+                          ? 'Vérifier'
+                          : 'Activer'}
                     </button>
                   </div>
-                );
-              })}
-            </div>
-
-            {isAppleDevice() && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5">
-                <strong>Apple / iOS &amp; macOS Safari :</strong> si une autorisation reste bloquée, touchez{' '}
-                <strong>« AA »</strong> dans la barre d’adresse → <strong>Réglages du site web</strong> (ou ouvrez{' '}
-                <em>Réglages → Safari → Caméra / Microphone / Position</em>) et choisissez <strong>Autoriser</strong>.
-              </p>
-            )}
-          </section>
-
-          {/* Confidentialité & Sécurité */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 lg:col-span-2">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-base font-bold">Sécurité & Données</h3>
-              </div>
-
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold flex items-center gap-1.5">
-                      <MailCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      Vérification de l’adresse e-mail
-                    </p>
-                    <p className="text-[11px] text-slate-500">{firebaseUser.email}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {firebaseUser.emailVerified ? (
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 text-[11px] font-semibold">
-                        E-mail vérifié
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          disabled={securityBusy}
-                          onClick={async () => {
-                            setSecurityBusy(true);
-                            try {
-                              await reloadUserVerification();
-                            } catch (err) {
-                              notifyToast(getFriendlyErrorMessage(err, 'Vérification impossible'), 'error');
-                            } finally {
-                              setSecurityBusy(false);
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-                        >
-                          J’ai vérifié le lien
-                        </button>
-                        <button
-                          type="button"
-                          disabled={securityBusy}
-                          onClick={async () => {
-                            setSecurityBusy(true);
-                            try {
-                              await resendEmailVerification();
-                            } catch (err) {
-                              notifyToast(getFriendlyErrorMessage(err, 'Erreur d’envoi'), 'error');
-                            } finally {
-                              setSecurityBusy(false);
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold"
-                        >
-                          Renvoyer le lien
-                        </button>
-                      </>
-                    )}
+                  <div className="flex flex-wrap gap-2 pl-7">
+                    {(
+                      [
+                        { key: 'messages' as const, label: 'Messages', enabled: notificationPrefs.messages },
+                        { key: 'orders' as const, label: 'Commandes', enabled: notificationPrefs.orders },
+                        { key: 'followedProducts' as const, label: 'Boutiques suivies', enabled: notificationPrefs.followedProducts },
+                      ]
+                    ).map((pref) => (
+                      <button
+                        key={pref.key}
+                        type="button"
+                        aria-pressed={pref.enabled}
+                        onClick={() => updateNotificationPrefs({ [pref.key]: !pref.enabled })}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                          pref.enabled
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
+                        }`}
+                      >
+                        {pref.enabled && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        {pref.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              </div>
 
-              <div className="flex flex-wrap gap-2">
+                {/* Paiement */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const method: PaymentMethod = 'cod';
+                    updateUserPreferences({ defaultPaymentMethod: method });
+                    notifyToast(`Paiement : ${PAYMENT_METHOD_LABELS[method].label}`, 'success');
+                  }}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <CreditCard className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Paiement</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {PAYMENT_METHOD_LABELS[userPreferences.defaultPaymentMethod]?.label || 'Paiement à la livraison'}
+                      </p>
+                    </div>
+                  </div>
+                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                </button>
+              </div>
+            </section>
+
+            {/* Autorisations appareil */}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-5 pt-4 pb-2 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Autorisations</h3>
+                <button
+                  type="button"
+                  disabled={permBusy !== null}
+                  onClick={async () => {
+                    setPermBusy('all');
+                    try {
+                      await probeMediaPermission('both');
+                      setPermStates((prev) => ({ ...prev, camera: 'granted', microphone: 'granted' }));
+                      notifyToast('Caméra et micro autorisés !', 'success');
+                    } catch (err) {
+                      notifyToast(err instanceof Error ? err.message : 'Autorisation refusée', 'error');
+                      const [cam, mic] = await Promise.all([
+                        querySinglePermission('camera'),
+                        querySinglePermission('microphone'),
+                      ]);
+                      setPermStates((prev) => ({
+                        ...prev,
+                        camera: cam === 'unknown' ? 'denied' : cam,
+                        microphone: mic === 'unknown' ? 'denied' : mic,
+                      }));
+                    } finally {
+                      setPermBusy(null);
+                    }
+                  }}
+                  className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap disabled:opacity-50"
+                >
+                  {permBusy === 'all' ? 'Demande...' : 'Tout activer'}
+                </button>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {(
+                  [
+                    {
+                      id: 'camera' as const,
+                      label: 'Caméra',
+                      desc: 'Photos, vidéos & appels',
+                      icon: Camera,
+                      state: permStates.camera,
+                      onRequest: async () => {
+                        setPermBusy('camera');
+                        try {
+                          await probeMediaPermission('camera');
+                          setPermStates((prev) => ({ ...prev, camera: 'granted' }));
+                          notifyToast('Caméra autorisée !', 'success');
+                        } catch (err) {
+                          setPermStates((prev) => ({ ...prev, camera: 'denied' }));
+                          notifyToast(err instanceof Error ? err.message : 'Caméra refusée', 'error');
+                        } finally {
+                          setPermBusy(null);
+                        }
+                      },
+                    },
+                    {
+                      id: 'microphone' as const,
+                      label: 'Microphone',
+                      desc: 'Notes vocales & appels',
+                      icon: Mic,
+                      state: permStates.microphone,
+                      onRequest: async () => {
+                        setPermBusy('microphone');
+                        try {
+                          await probeMediaPermission('microphone');
+                          setPermStates((prev) => ({ ...prev, microphone: 'granted' }));
+                          notifyToast('Microphone autorisé !', 'success');
+                        } catch (err) {
+                          setPermStates((prev) => ({ ...prev, microphone: 'denied' }));
+                          notifyToast(err instanceof Error ? err.message : 'Microphone refusé', 'error');
+                        } finally {
+                          setPermBusy(null);
+                        }
+                      },
+                    },
+                    {
+                      id: 'geolocation' as const,
+                      label: 'Localisation GPS',
+                      desc: 'Livraison & adresse',
+                      icon: MapPin,
+                      state: permStates.geolocation,
+                      onRequest: async () => {
+                        setPermBusy('geolocation');
+                        try {
+                          const coords = await requestBrowserLocation();
+                          setClientGeo(coords);
+                          try {
+                            localStorage.setItem(`shopconnect_client_geo_${firebaseUser.uid}`, JSON.stringify(coords));
+                          } catch {
+                            // ignore storage errors
+                          }
+                          setPermStates((prev) => ({ ...prev, geolocation: 'granted' }));
+                          notifyToast('Localisation GPS autorisée !', 'success');
+                        } catch (err) {
+                          setPermStates((prev) => ({ ...prev, geolocation: 'denied' }));
+                          notifyToast(err instanceof Error ? err.message : 'GPS refusé', 'error');
+                        } finally {
+                          setPermBusy(null);
+                        }
+                      },
+                    },
+                  ]
+                ).map((item) => {
+                  const Icon = item.icon;
+                  const statusText =
+                    item.state === 'granted'
+                      ? 'Autorisée'
+                      : item.state === 'denied'
+                        ? 'Bloquée'
+                        : item.state === 'unsupported'
+                          ? 'Indisponible'
+                          : 'À activer';
+                  return (
+                    <div key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Icon className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
+                            {item.label}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {item.desc} · {statusText}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={permBusy !== null || item.state === 'unsupported'}
+                        onClick={() => void item.onRequest()}
+                        className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+                          item.state === 'granted'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {permBusy === item.id ? '...' : item.state === 'granted' ? 'Vérifier' : 'Activer'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {isAppleDevice() && (
+                <p className="px-5 py-2.5 text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800">
+                  Sur Safari iPhone/Mac : touchez « AA » puis Réglages du site web pour débloquer une autorisation.
+                </p>
+              )}
+            </section>
+          </div>
+
+          {/* Colonne 2 : Raccourcis + Compte & Sécurité */}
+          <div className="space-y-5">
+            {/* Aide & Boutique */}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-5 pt-4 pb-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Boutique & Aide</h3>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {/* Service client */}
+                <a
+                  href="tel:+221789681683"
+                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Service client</p>
+                      <p className="text-xs font-mono-num text-emerald-700 dark:text-emerald-400">78 968 16 83</p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 shrink-0">
+                    Appeler
+                    <ChevronRight className="w-4 h-4" />
+                  </span>
+                </a>
+
+                {/* Tableau de bord / Créer boutique */}
+                <button
+                  type="button"
+                  onClick={() => (myShop ? setSubTab('merchant') : setActiveTab('publier'))}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Store className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
+                      {myShop ? 'Mon tableau de bord' : 'Créer ma boutique'}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                {/* Administration */}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('admin')}
+                    className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-sm font-medium text-slate-800 dark:text-slate-100">Administration</span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                )}
+
+                {/* Contacts (repliable) */}
+                <details className="group">
+                  <summary className="list-none cursor-pointer px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Users className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Contacts</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {matchedContactHashes.size > 0
+                            ? `${matchedContactHashes.size} numéro(s) actif(s)`
+                            : 'Trouver mes commerçants'}
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="px-5 pb-4 pt-1 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={contactBusy}
+                        onClick={async () => {
+                          setContactBusy(true);
+                          try {
+                            saveContactMatchConsent(true);
+                            setContactConsent(true);
+                            if (supportsContactPickerApi()) {
+                              const res = await pickAndHashContacts();
+                              refreshMatchedContactHashes();
+                              notifyToast(
+                                res.addedCount > 0
+                                  ? `${res.addedCount} contact(s) ajouté(s).`
+                                  : 'Aucun nouveau numéro sélectionné.',
+                                res.addedCount > 0 ? 'success' : 'info',
+                              );
+                            } else {
+                              setShowManualPhones(true);
+                            }
+                          } catch (err) {
+                            notifyToast(getFriendlyErrorMessage(err, 'Accès aux contacts annulé.'), 'info');
+                          } finally {
+                            setContactBusy(false);
+                          }
+                        }}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        {supportsContactPickerApi() ? 'Choisir des contacts' : 'Ajouter des numéros'}
+                      </button>
+                      {(contactConsent || matchedContactHashes.size > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearContactMatchData();
+                            setContactConsent(false);
+                            setShowManualPhones(false);
+                            setManualPhonesInput('');
+                            refreshMatchedContactHashes();
+                            notifyToast('Contacts retirés de cet appareil.', 'info');
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                        >
+                          Retirer
+                        </button>
+                      )}
+                    </div>
+                    {(showManualPhones || !supportsContactPickerApi()) && (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={manualPhonesInput}
+                          onChange={(e) => setManualPhonesInput(e.target.value)}
+                          placeholder="77 123 45 67, 78 ..."
+                          className="flex-1 min-w-0 h-10 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                        />
+                        <button
+                          type="button"
+                          disabled={contactBusy || !manualPhonesInput.trim()}
+                          onClick={async () => {
+                            setContactBusy(true);
+                            try {
+                              saveContactMatchConsent(true);
+                              setContactConsent(true);
+                              const res = await addManualPhonesToHashes(manualPhonesInput);
+                              setManualPhonesInput('');
+                              refreshMatchedContactHashes();
+                              notifyToast(`${res.addedCount} numéro(s) ajouté(s).`, 'success');
+                            } catch {
+                              notifyToast('Impossible de traiter ces numéros.', 'error');
+                            } finally {
+                              setContactBusy(false);
+                            }
+                          }}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold disabled:opacity-50 shrink-0"
+                        >
+                          Ajouter
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </details>
+              </div>
+            </section>
+
+            {/* Compte & Sécurité */}
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-5 pt-4 pb-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Compte & Sécurité</h3>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {/* E-mail */}
+                <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <MailCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
+                        {firebaseUser.email || 'E-mail'}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {firebaseUser.emailVerified ? 'Vérifié' : 'Non vérifié'}
+                      </p>
+                    </div>
+                  </div>
+                  {!firebaseUser.emailVerified && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={securityBusy}
+                        onClick={async () => {
+                          setSecurityBusy(true);
+                          try {
+                            await reloadUserVerification();
+                          } catch (err) {
+                            notifyToast(getFriendlyErrorMessage(err, 'Vérification impossible'), 'error');
+                          } finally {
+                            setSecurityBusy(false);
+                          }
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                      >
+                        J’ai vérifié
+                      </button>
+                      <button
+                        type="button"
+                        disabled={securityBusy}
+                        onClick={async () => {
+                          setSecurityBusy(true);
+                          try {
+                            await resendEmailVerification();
+                          } catch (err) {
+                            notifyToast(getFriendlyErrorMessage(err, 'Erreur d’envoi'), 'error');
+                          } finally {
+                            setSecurityBusy(false);
+                          }
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-amber-600 text-white text-xs font-semibold"
+                      >
+                        Renvoyer
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Mot de passe */}
                 {firebaseUser.email && (
                   <button
                     type="button"
@@ -2973,13 +2790,21 @@ export function ProfileView() {
                         setSecurityBusy(false);
                       }
                     }}
-                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                    className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors disabled:opacity-50"
                   >
-                    <Lock className="w-3.5 h-3.5" />
-                    Réinitialiser le mot de passe
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
+                        Mot de passe
+                      </span>
+                    </div>
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      Réinitialiser
+                    </span>
                   </button>
                 )}
 
+                {/* Export données */}
                 <button
                   type="button"
                   onClick={() => {
@@ -3001,12 +2826,20 @@ export function ProfileView() {
                     URL.revokeObjectURL(url);
                     notifyToast('Export de vos données téléchargé', 'success');
                   }}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  Exporter mes données
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Download className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
+                      Mes données
+                    </span>
+                  </div>
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    Exporter
+                  </span>
                 </button>
 
+                {/* Vider le panier */}
                 {canBuy && cartItems.length > 0 && (
                   <button
                     type="button"
@@ -3014,197 +2847,228 @@ export function ProfileView() {
                       clearCart();
                       notifyToast('Panier vidé', 'info');
                     }}
-                    className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1.5"
+                    className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-rose-50/50 dark:hover:bg-rose-950/20 transition-colors"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Vider le panier ({cartItems.reduce((s, i) => s + i.quantity, 0)})
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
+                      <span className="text-sm font-medium text-rose-600 dark:text-rose-400">
+                        Vider le panier ({cartItems.reduce((s, i) => s + i.quantity, 0)})
+                      </span>
+                    </div>
                   </button>
                 )}
-              </div>
-            </div>
 
-            {/* Utilisateurs bloqués */}
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <Ban className="w-4 h-4 text-rose-600" />
-                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                  Utilisateurs bloqués ({userProfile?.blockedUserIds?.length || 0})
-                </h4>
-              </div>
-              {!userProfile?.blockedUserIds || userProfile.blockedUserIds.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Aucun utilisateur bloqué dans votre messagerie.
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-40 overflow-y-auto">
-                  {userProfile.blockedUserIds.map((blockedId) => {
-                    const conv = conversations.find((c) => c.participantIds.includes(blockedId));
-                    const label = conv?.participantNames?.[blockedId] || conv?.shopName || `Utilisateur ${blockedId.slice(0, 8)}`;
-                    return (
-                      <div
-                        key={blockedId}
-                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
-                      >
-                        <span className="font-medium truncate">{label}</span>
+                {/* Utilisateurs bloqués */}
+                <details className="group">
+                  <summary className="list-none cursor-pointer px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Ban className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
+                        Utilisateurs bloqués ({userProfile?.blockedUserIds?.length || 0})
+                      </span>
+                    </div>
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="px-5 pb-4 pt-1 space-y-2">
+                    {!userProfile?.blockedUserIds || userProfile.blockedUserIds.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Aucun utilisateur bloqué.</p>
+                    ) : (
+                      userProfile.blockedUserIds.map((blockedId) => {
+                        const conv = conversations.find((c) => c.participantIds.includes(blockedId));
+                        const label =
+                          conv?.participantNames?.[blockedId] ||
+                          conv?.shopName ||
+                          `Utilisateur ${blockedId.slice(0, 8)}`;
+                        return (
+                          <div key={blockedId} className="flex items-center justify-between gap-2 py-1 text-xs">
+                            <span className="font-medium truncate">{label}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = (userProfile.blockedUserIds || []).filter((id) => id !== blockedId);
+                                void updateUserProfile({ blockedUserIds: next });
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold shrink-0"
+                            >
+                              Débloquer
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </details>
+
+                {/* Gérer le compte (repliable : désactiver / supprimer) */}
+                <details className="group">
+                  <summary className="list-none cursor-pointer px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-rose-50/40 dark:hover:bg-rose-950/20 transition-colors">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <UserX className="w-4 h-4 text-rose-500 shrink-0" />
+                      <span className="text-sm font-medium text-rose-600 dark:text-rose-400">
+                        Désactiver ou supprimer le compte
+                      </span>
+                    </div>
+                    <ChevronDown className="w-4 h-4 text-rose-400 shrink-0 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="px-5 pb-4 pt-1 space-y-3">
+                    <div className="flex flex-wrap gap-2">
+                      {isDeactivated ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            const next = (userProfile.blockedUserIds || []).filter((id) => id !== blockedId);
-                            void updateUserProfile({ blockedUserIds: next });
+                          disabled={accountActionBusy !== null}
+                          onClick={async () => {
+                            setAccountActionBusy('reactivate');
+                            try {
+                              await reactivateAccount();
+                            } finally {
+                              setAccountActionBusy(null);
+                            }
                           }}
-                          className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold hover:bg-white dark:hover:bg-slate-900 shrink-0"
+                          className="min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
                         >
-                          Débloquer
+                          <Play className="w-3.5 h-3.5" />
+                          Réactiver
                         </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={accountActionBusy !== null}
+                          onClick={() => {
+                            setConfirmDeactivate((v) => !v);
+                            setConfirmDeleteAccount(false);
+                          }}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Désactiver
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={accountActionBusy !== null}
+                        onClick={() => {
+                          setConfirmDeleteAccount((v) => !v);
+                          setConfirmDeactivate(false);
+                          setDeleteConfirmText('');
+                        }}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Supprimer
+                      </button>
+                    </div>
+
+                    {confirmDeactivate && !isDeactivated && (
+                      <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 space-y-2">
+                        <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                          Désactiver temporairement votre compte ?
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={accountActionBusy !== null}
+                            onClick={async () => {
+                              setAccountActionBusy('deactivate');
+                              try {
+                                await deactivateAccount();
+                                setConfirmDeactivate(false);
+                              } finally {
+                                setAccountActionBusy(null);
+                              }
+                            }}
+                            className="min-h-[36px] px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-60"
+                          >
+                            {accountActionBusy === 'deactivate' ? '...' : 'Confirmer'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeactivate(false)}
+                            className="min-h-[36px] px-3.5 rounded-lg bg-white dark:bg-slate-900 text-xs font-semibold"
+                          >
+                            Annuler
+                          </button>
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-            {/* Cycle de vie du compte : Désactivation temporaire & Suppression définitive */}
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-              <div className="flex items-center gap-2">
-                <UserX className="w-4 h-4 text-rose-600" />
-                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                  Gestion du compte
-                </h4>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                La <strong>déconnexion</strong> conserve votre compte et vos publications visibles. La <strong>désactivation</strong> masque temporairement votre boutique et vos produits jusqu’à votre retour. La <strong>suppression définitive</strong> anonymise vos données personnelles et retire vos publications.
-              </p>
+                    )}
 
-              <div className="flex flex-wrap gap-2">
-                {isDeactivated ? (
-                  <button
-                    type="button"
-                    disabled={accountActionBusy !== null}
-                    onClick={async () => {
-                      setAccountActionBusy('reactivate');
-                      try {
-                        await reactivateAccount();
-                      } finally {
-                        setAccountActionBusy(null);
-                      }
-                    }}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    Réactiver mon compte
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={accountActionBusy !== null}
-                    onClick={() => {
-                      setConfirmDeactivate((v) => !v);
-                      setConfirmDeleteAccount(false);
-                    }}
-                    className="px-4 py-2 rounded-xl border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
-                  >
-                    <ShieldAlert className="w-3.5 h-3.5" />
-                    Désactiver temporairement
-                  </button>
-                )}
+                    {confirmDeleteAccount && (
+                      <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 space-y-2">
+                        <p className="text-xs font-semibold text-rose-900 dark:text-rose-200">
+                          Tapez <strong>SUPPRIMER</strong> pour confirmer :
+                        </p>
+                        <input
+                          type="text"
+                          value={deleteConfirmText}
+                          onChange={(e) => setDeleteConfirmText(e.target.value)}
+                          placeholder="SUPPRIMER"
+                          className="w-full sm:w-48 h-9 px-3 text-xs rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-950"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={accountActionBusy !== null || deleteConfirmText.trim().toUpperCase() !== 'SUPPRIMER'}
+                            onClick={async () => {
+                              setAccountActionBusy('delete');
+                              try {
+                                await permanentlyDeleteAccount();
+                                setConfirmDeleteAccount(false);
+                              } finally {
+                                setAccountActionBusy(null);
+                              }
+                            }}
+                            className="min-h-[36px] px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+                          >
+                            {accountActionBusy === 'delete' ? '...' : 'Supprimer'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteAccount(false);
+                              setDeleteConfirmText('');
+                            }}
+                            className="min-h-[36px] px-3.5 rounded-lg bg-white dark:bg-slate-900 text-xs font-semibold"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </details>
 
+                {/* Déconnexion */}
                 <button
                   type="button"
-                  disabled={accountActionBusy !== null}
-                  onClick={() => {
-                    setConfirmDeleteAccount((v) => !v);
-                    setConfirmDeactivate(false);
-                    setDeleteConfirmText('');
-                  }}
-                  className="px-4 py-2 rounded-xl border border-rose-300 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  onClick={logout}
+                  className="w-full px-5 py-3.5 flex items-center justify-center gap-2 text-sm font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Supprimer définitivement
+                  <LogOut className="w-4 h-4" />
+                  Déconnexion
                 </button>
               </div>
+            </section>
+          </div>
 
-              {confirmDeactivate && !isDeactivated && (
-                <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 space-y-2.5">
-                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
-                    Confirmer la désactivation temporaire de votre compte ?
-                  </p>
-                  <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
-                    Votre boutique et vos produits seront masqués jusqu’à ce que vous vous reconnectiez et cliquiez sur « Réactiver ».
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={accountActionBusy !== null}
-                      onClick={async () => {
-                        setAccountActionBusy('deactivate');
-                        try {
-                          await deactivateAccount();
-                          setConfirmDeactivate(false);
-                        } finally {
-                          setAccountActionBusy(null);
-                        }
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold disabled:opacity-60"
-                    >
-                      {accountActionBusy === 'deactivate' ? 'Désactivation...' : 'Oui, désactiver'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeactivate(false)}
-                      className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                    >
-                      Annuler
-                    </button>
-                  </div>
-                </div>
-              )}
+          {/* Installer l'application */}
+          <PWAInstallButton variant="settings" />
 
-              {confirmDeleteAccount && (
-                <div className="p-4 rounded-xl border border-rose-300 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 space-y-2.5">
-                  <p className="text-xs font-bold text-rose-900 dark:text-rose-200">
-                    Action irréversible — Suppression définitive du compte
-                  </p>
-                  <p className="text-[11px] text-rose-800/90 dark:text-rose-300/90">
-                    Saisissez <strong>SUPPRIMER</strong> ci-dessous pour anonymiser vos données personnelles, masquer votre boutique/produits et supprimer votre compte d’authentification.
-                  </p>
-                  <input
-                    type="text"
-                    value={deleteConfirmText}
-                    onChange={(e) => setDeleteConfirmText(e.target.value)}
-                    placeholder="Tapez SUPPRIMER"
-                    className="w-full sm:w-56 px-3 py-2 text-xs rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-950"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={accountActionBusy !== null || deleteConfirmText.trim().toUpperCase() !== 'SUPPRIMER'}
-                      onClick={async () => {
-                        setAccountActionBusy('delete');
-                        try {
-                          await permanentlyDeleteAccount();
-                          setConfirmDeleteAccount(false);
-                        } finally {
-                          setAccountActionBusy(null);
-                        }
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
-                    >
-                      {accountActionBusy === 'delete' ? 'Suppression...' : 'Confirmer la suppression'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmDeleteAccount(false);
-                        setDeleteConfirmText('');
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                    >
-                      Annuler
-                    </button>
-                  </div>
+          {/* Informations de la boutique (repliable) */}
+          {myShop && (
+            <details className="group lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <summary className="list-none cursor-pointer px-5 py-4 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Store className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Modifier les informations de ma boutique
+                  </span>
                 </div>
-              )}
-            </div>
-          </section>
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="px-2 pb-2">
+                <ShopSettingsCard />
+              </div>
+            </details>
+          )}
         </div>
       )}
     </div>

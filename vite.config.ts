@@ -36,7 +36,7 @@ export default defineConfig(() => {
           name: 'SHOP CONNECT',
           short_name: 'SHOPCONNECT',
           description:
-            'Créez votre boutique en ligne, publiez vos produits, discutez avec vos clients et encaissez par Wave Business ou paiement à la livraison.',
+            'Créez votre boutique en ligne, publiez vos produits, discutez avec vos clients et gérez vos commandes avec paiement à la livraison.',
           lang: 'fr',
           start_url: './',
           scope: './',
@@ -137,6 +137,59 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(ROOT_DIR, '.'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-firebase-firestore',
+                test: /node_modules[\\/]@firebase[\\/]firestore[\\/]/,
+                priority: 25,
+                maxSize: 380000,
+              },
+              {
+                name: 'vendor-firebase',
+                test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-motion',
+                test: /node_modules[\\/](motion|framer-motion)[\\/]/,
+                priority: 15,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/](lucide-react|qrcode\.react)[\\/]/,
+                priority: 15,
+              },
+              {
+                name: 'vendor',
+                test: /node_modules[\\/]/,
+                priority: 5,
+              },
+              {
+                name: 'app-account-views',
+                test: /src[\\/]components[\\/](ProfileView|MerchantDashboard|AdminDashboard|AdminSubscriptionsPanel|SubscriptionView|AuthModal)/,
+                priority: 12,
+                maxSize: 400000,
+              },
+              {
+                name: 'app-commerce-views',
+                test: /src[\\/]components[\\/](PublishView|MessagesView|ServicesModal|GrandesBoutiquesModal|CartCheckoutDrawer|TikTokVideoFeed)/,
+                priority: 12,
+                maxSize: 400000,
+              },
+            ],
+          },
+        },
       },
     },
     server: {

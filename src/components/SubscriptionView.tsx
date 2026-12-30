@@ -282,34 +282,18 @@ export function SubscriptionView() {
             <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5" />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 flex items-center">
               <h2 className="text-lg sm:text-xl font-bold text-emerald-950 dark:text-emerald-100">
                 CHOP-CONNECT — Phase de lancement gratuite
               </h2>
-              <p className="text-xs sm:text-sm text-emerald-900/90 dark:text-emerald-200/90 leading-relaxed">
-                Tous les commerçants peuvent créer leur boutique, publier librement et utiliser toutes les fonctionnalités sans aucun paiement ni abonnement jusqu’à une décision ultérieure de l’administrateur.
-              </p>
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div className="grid grid-cols-1 gap-3 pt-1">
             <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-900/70 p-3.5">
               <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Abonnement</p>
               <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">0 FCFA (désactivé)</p>
             </div>
-            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-900/70 p-3.5">
-              <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Commission plateforme</p>
-              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">0 % pendant le lancement</p>
-            </div>
-            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200/80 dark:border-emerald-900/70 p-3.5">
-              <p className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Paiements</p>
-              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-1">
-                Paiement à la livraison
-              </p>
-            </div>
           </div>
-          <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
-            Vos données, votre historique et l’infrastructure Firestore restent conservés. Aucune boutique n’est bloquée pour absence de paiement.
-          </p>
         </section>
       )}
 

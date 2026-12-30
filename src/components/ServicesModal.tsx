@@ -24,7 +24,6 @@ import {
   Sparkles,
   Zap,
   Briefcase,
-  UserCog,
 } from 'lucide-react';
 import {
   collection,
@@ -621,66 +620,8 @@ export function ServicesModal({ open, onClose }: ServicesModalProps) {
             <Wrench className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="font-display text-base sm:text-xl font-extrabold truncate">Services</h2>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                SVC
-              </span>
-            </div>
-            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-              1 annonce active par compte · jusqu’à 3 affiches
-            </p>
+            <h2 className="font-display text-base sm:text-xl font-extrabold truncate">Services</h2>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {!formOpen && !accountOpen && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!firebaseUser) {
-                    setIsAuthModalOpen(true);
-                    notifyToast('Connectez-vous pour gérer votre compte services.', 'info');
-                    return;
-                  }
-                  if (isCommerceAccount) {
-                    notifyToast('Compte COMMERCE : espace réservé à la catégorie SERVICES.', 'info');
-                    return;
-                  }
-                  setAccountOpen(true);
-                }}
-                className="min-h-[40px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
-              >
-                <UserCog className="w-4 h-4 shrink-0" />
-                <span className="hidden sm:inline">Compte services</span>
-                <span className="sm:hidden">Compte</span>
-              </button>
-              {myActiveService && !isAdmin ? (
-                <button
-                  type="button"
-                  onClick={() => openEditForm(myActiveService)}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Modifier mon annonce</span>
-                  <span className="sm:hidden">Modifier</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={openCreateForm}
-                  disabled={isCommerceAccount}
-                  title={isCommerceAccount ? 'Compte COMMERCE : impossible de publier un service' : undefined}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span className="hidden sm:inline">Publier un service</span>
-                  <span className="sm:hidden">Ajouter</span>
-                </button>
-              )}
-            </>
-          )}
         </div>
       </header>
 
