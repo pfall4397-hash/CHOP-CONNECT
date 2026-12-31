@@ -87,6 +87,7 @@ export interface Shop {
   lat?: number;
   lng?: number;
   phoneHash?: string;
+  wavePhone?: string;
   waveBusinessUrl?: string;
   isVerified: boolean;
   isActive: boolean;

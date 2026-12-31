@@ -74,6 +74,7 @@ interface ClientLocationQrCardProps {
   locating?: boolean;
   onCaptureGps?: () => void;
   captureLabel?: string;
+  hideOrderDetails?: boolean;
 }
 
 export function ClientLocationQrCard({
@@ -88,6 +89,7 @@ export function ClientLocationQrCard({
   locating = false,
   onCaptureGps,
   captureLabel,
+  hideOrderDetails = false,
 }: ClientLocationQrCardProps) {
   const [copied, setCopied] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
@@ -185,7 +187,7 @@ export function ClientLocationQrCard({
               <p className="text-xs text-slate-600 dark:text-slate-400">{subtitle}</p>
             )}
 
-            {secureOrderUrl && orderId && (
+            {!hideOrderDetails && secureOrderUrl && orderId && (
               <div className="space-y-1">
                 <p className="text-[11px] font-mono-num text-slate-700 dark:text-slate-300 break-all">
                   ID commande : <span className="font-bold">{orderId}</span>
@@ -235,7 +237,7 @@ export function ClientLocationQrCard({
               </a>
             )}
 
-            {orderId && (
+            {!hideOrderDetails && orderId && (
               <button
                 type="button"
                 onClick={handleCopyId}
@@ -245,7 +247,7 @@ export function ClientLocationQrCard({
                 {copiedId ? 'ID copié' : 'Copier ID'}
               </button>
             )}
-            {qrValue && (
+            {!hideOrderDetails && qrValue && (
               <button
                 type="button"
                 onClick={handleCopy}

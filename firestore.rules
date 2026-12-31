@@ -111,7 +111,7 @@ service cloud.firestore {
           'id', 'ownerId', 'name', 'description', 'logoUrl', 'bannerUrl',
           'category', 'phone', 'email', 'city',
           'region', 'department', 'commune', 'quartier', 'lat', 'lng', 'phoneHash',
-          'waveBusinessUrl', 'isVerified', 'isActive', 'isOpen',
+          'wavePhone', 'waveBusinessUrl', 'isVerified', 'isActive', 'isOpen',
           'followersCount', 'rating', 'totalSalesCount', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -131,6 +131,7 @@ service cloud.firestore {
         && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
         && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && (!('phoneHash' in data) || (data.phoneHash is string && data.phoneHash.size() <= 128))
+        && (!('wavePhone' in data) || (data.wavePhone is string && data.wavePhone.size() <= 30))
         && (!('waveBusinessUrl' in data) || (data.waveBusinessUrl is string && data.waveBusinessUrl.size() <= 300))
         && data.isVerified is bool
         && data.isActive is bool
@@ -663,7 +664,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'description', 'logoUrl', 'bannerUrl', 'category',
               'phone', 'email', 'city', 'region', 'department', 'commune', 'quartier',
-              'lat', 'lng', 'phoneHash', 'waveBusinessUrl', 'isActive', 'isOpen', 'updatedAt'
+              'lat', 'lng', 'phoneHash', 'wavePhone', 'waveBusinessUrl', 'isActive', 'isOpen', 'updatedAt'
             ])
           ) ||
           (

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { Store, TrendingUp, Package, Truck, RotateCcw, QrCode, MapPin, CreditCard, Search, Trash2, X, Power, Phone, ExternalLink, User, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Store, TrendingUp, Package, Truck, QrCode, MapPin, CreditCard, Search, Trash2, X, Power, Phone, ExternalLink, User, ArrowLeft, ArrowRight } from 'lucide-react';
 import {
   collection,
   doc,
@@ -404,52 +404,6 @@ export function MerchantDashboard({
       logFirestoreError(err, OperationType.UPDATE, `orders/bulk_${myShop.id}`);
     } finally {
       setAssigningAllCouriers(false);
-    }
-  };
-
-  const handleRefundOrder = async (order: Order) => {
-    if (!firebaseUser?.emailVerified) {
-      notifyToast('Veuillez vérifier votre e-mail avant de rembourser une commande.', 'info');
-      return;
-    }
-    setBusyOrderId(order.id);
-    try {
-      const payDoc = await resolveOrderPaymentDoc(order);
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'orders', order.id), {
-        orderStatus: 'refunded',
-        paymentStatus: 'refunded',
-        updatedAt: serverTimestamp(),
-      });
-      if (payDoc?.exists() && payDoc.data()?.status !== 'refunded') {
-        batch.update(payDoc.ref, {
-          status: 'refunded',
-          updatedAt: serverTimestamp(),
-        });
-      }
-      const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
-      batch.set(doc(db, 'notifications', notifId), {
-        id: notifId,
-        recipientId: order.buyerId,
-        senderId: firebaseUser.uid,
-        orderId: order.id,
-        title: `Commande #${order.id.slice(-8)} remboursée`,
-        body: clampStr(
-          `${myShop.name} a validé le remboursement de ${formatXOF(order.totalAmount)}.`,
-          300,
-        ),
-        type: 'order',
-        linkTab: 'profil',
-        read: false,
-        createdAt: serverTimestamp(),
-      });
-      await batch.commit();
-      notifyToast('Commande remboursée', 'info');
-    } catch (err) {
-      notifyToast(getFriendlyErrorMessage(err, 'Impossible de rembourser cette commande.'), 'error');
-      logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
-    } finally {
-      setBusyOrderId(null);
     }
   };
 
@@ -1129,17 +1083,6 @@ export function MerchantDashboard({
 
                 {/* Actions */}
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQrModalOrderId(order.id);
-                    }}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <QrCode className="w-3.5 h-3.5" />
-                    QR commande
-                  </button>
-
                   {order.orderStatus === 'pending' && (
                     <button
                       type="button"
@@ -1178,27 +1121,6 @@ export function MerchantDashboard({
                       className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold disabled:opacity-50"
                     >
                       Marquer payé
-                    </button>
-                  )}
-                  {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && order.paymentStatus === 'pending' && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleSetPaymentStatus(order, 'failed')}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold disabled:opacity-50"
-                    >
-                      Non payé
-                    </button>
-                  )}
-                  {order.orderStatus !== 'refunded' && order.orderStatus !== 'cancelled' && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleRefundOrder(order)}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Rembourser
                     </button>
                   )}
                   {confirmDeleteOrderId === order.id ? (
@@ -1304,6 +1226,7 @@ export function MerchantDashboard({
                   lng={order.deliveryLng}
                   address={order.deliveryAddress}
                   city={order.deliveryCity}
+                  hideOrderDetails
                 />
                 <div className="w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 p-4 text-xs space-y-1.5">
                   <div className="flex items-center justify-between gap-2">

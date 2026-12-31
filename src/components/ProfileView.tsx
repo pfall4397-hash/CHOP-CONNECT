@@ -35,6 +35,9 @@ import {
   Mail,
   ChevronDown,
   ChevronRight,
+  Smartphone,
+  Copy,
+  ExternalLink,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -73,7 +76,6 @@ import { AdminDashboard } from './AdminDashboard';
 import { ClientLocationQrCard, requestBrowserLocation } from './ClientLocationQrCard';
 import { ServiceAccountCard } from './ServiceAccountCard';
 import { ShopSettingsCard } from './ShopSettingsCard';
-import { PWAInstallButton } from './PWAInstallButton';
 import { SwipeableNotificationRow } from './SwipeableNotificationRow';
 import type { GeoCoords } from './ClientLocationQrCard';
 import {
@@ -82,6 +84,14 @@ import {
   querySinglePermission,
   type PermissionStatusState,
 } from '../utils/mediaPermissions';
+import {
+  copyTextToClipboard,
+  formatWavePhoneDisplay,
+  getShopWavePhone,
+  getWavePhoneDigits,
+  isSafeWaveUrl,
+  maskWavePhone,
+} from '../utils/wave';
 
 export function ProfileView() {
   const {
@@ -134,6 +144,9 @@ export function ProfileView() {
   const [requestShopName, setRequestShopName] = useState('');
   const [requestMotivation, setRequestMotivation] = useState('');
   const [submittingRoleReq, setSubmittingRoleReq] = useState(false);
+  const [notifyingWaveOrderId, setNotifyingWaveOrderId] = useState<string | null>(null);
+  const [waveNotifiedOrderIds, setWaveNotifiedOrderIds] = useState<Record<string, boolean>>({});
+  const [copiedWaveOrderId, setCopiedWaveOrderId] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState(userProfile?.displayName || firebaseUser?.displayName || '');
   const [firstName, setFirstName] = useState(userProfile?.firstName || '');
   const [lastName, setLastName] = useState(userProfile?.lastName || '');
@@ -577,6 +590,42 @@ export function ProfileView() {
       logFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
     } finally {
       setConfirmingPaymentOrderId(null);
+    }
+  };
+
+  const handleNotifyOrderWaveSent = async (order: Order) => {
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de prévenir le vendeur.', 'info');
+      return;
+    }
+    setNotifyingWaveOrderId(order.id);
+    try {
+      const batch = writeBatch(db);
+      const notifId = sanitizeId(`notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      const maskedSender = order.buyerPhone ? maskWavePhone(order.buyerPhone) : '';
+      const senderSuffix = maskedSender ? ` (${maskedSender})` : '';
+      batch.set(doc(db, 'notifications', notifId), {
+        id: notifId,
+        recipientId: order.shopOwnerId,
+        senderId: firebaseUser.uid,
+        orderId: order.id,
+        title: `Paiement Wave envoyé · #${order.id.slice(-8)}`,
+        body: clampStr(
+          `${order.buyerName}${senderSuffix} indique avoir envoyé ${formatXOF(order.totalAmount)} par Wave. Vérifiez votre compte Wave puis marquez la commande comme payée.`,
+          300,
+        ),
+        type: 'payment',
+        linkTab: 'profil',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setWaveNotifiedOrderIds((prev) => ({ ...prev, [order.id]: true }));
+      notifyToast('Le vendeur a été prévenu ! Il confirmera dès réception.', 'success');
+    } catch (err) {
+      notifyToast(getFriendlyErrorMessage(err, 'Impossible de prévenir le vendeur.'), 'error');
+    } finally {
+      setNotifyingWaveOrderId(null);
     }
   };
 
@@ -1219,6 +1268,93 @@ export function ProfileView() {
                       Livreur assigné : <span className="font-semibold">{order.courierName}</span>
                     </p>
                   )}
+
+                  {order.paymentMethod === 'wave' &&
+                    order.orderStatus !== 'cancelled' &&
+                    order.orderStatus !== 'refunded' &&
+                    (order.paymentStatus === 'pending' || order.paymentStatus === 'failed') && (() => {
+                      const targetShop = shops.find((s) => s.id === order.shopId);
+                      const wavePhone = getShopWavePhone(targetShop);
+                      const waveUrl = isSafeWaveUrl(targetShop?.waveBusinessUrl)
+                        ? targetShop!.waveBusinessUrl!.trim()
+                        : null;
+                      return (
+                        <div className="rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/75 dark:bg-sky-950/35 p-3.5 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-bold text-sky-900 dark:text-sky-200">
+                              <Smartphone className="w-4 h-4 text-sky-600 shrink-0" />
+                              <span>Payer directement par Wave</span>
+                            </div>
+                            <span className="text-xs font-mono-num font-extrabold text-emerald-700 dark:text-emerald-400">
+                              {formatXOF(order.totalAmount)}
+                            </span>
+                          </div>
+                          {wavePhone ? (
+                            <div className="flex items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-lg px-3 py-2 border border-sky-200/80 dark:border-sky-900">
+                              <span className="text-sm font-mono-num font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {formatWavePhoneDisplay(wavePhone)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await copyTextToClipboard(getWavePhoneDigits(wavePhone) || wavePhone);
+                                  if (ok) {
+                                    setCopiedWaveOrderId(order.id);
+                                    notifyToast('Numéro Wave copié', 'success');
+                                    setTimeout(() => {
+                                      setCopiedWaveOrderId((prev) => (prev === order.id ? null : prev));
+                                    }, 2000);
+                                  } else {
+                                    notifyToast('Impossible de copier le numéro.', 'error');
+                                  }
+                                }}
+                                className="min-h-[32px] px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                              >
+                                {copiedWaveOrderId === order.id ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                {copiedWaveOrderId === order.id ? 'Copié' : 'Copier'}
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                              Numéro Wave non renseigné par cette boutique. Contactez le vendeur dans Messages.
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            {waveUrl && (
+                              <a
+                                href={waveUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[36px] px-3.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Ouvrir Wave
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={
+                                Boolean(waveNotifiedOrderIds[order.id]) ||
+                                notifyingWaveOrderId === order.id
+                              }
+                              onClick={() => void handleNotifyOrderWaveSent(order)}
+                              className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-65"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              {waveNotifiedOrderIds[order.id]
+                                ? 'Vendeur prévenu'
+                                : notifyingWaveOrderId === order.id
+                                  ? 'Envoi...'
+                                  : 'J’ai envoyé par Wave'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                     <span className="text-xs text-slate-500">
@@ -2381,27 +2517,40 @@ export function ProfileView() {
                   </div>
                 </div>
 
-                {/* Paiement */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const method: PaymentMethod = 'cod';
-                    updateUserPreferences({ defaultPaymentMethod: method });
-                    notifyToast(`Paiement : ${PAYMENT_METHOD_LABELS[method].label}`, 'success');
-                  }}
-                  className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                >
+                {/* Paiement par défaut */}
+                <div className="px-5 py-3.5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <CreditCard className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Paiement</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {PAYMENT_METHOD_LABELS[userPreferences.defaultPaymentMethod]?.label || 'Paiement à la livraison'}
-                      </p>
-                    </div>
+                    <span className="text-sm font-medium text-slate-800 dark:text-slate-100">Paiement</span>
                   </div>
-                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                </button>
+                  <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 shrink-0">
+                    {(
+                      [
+                        { id: 'wave' as PaymentMethod, label: 'Wave' },
+                        { id: 'cod' as PaymentMethod, label: 'Livraison' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = userPreferences.defaultPaymentMethod === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            updateUserPreferences({ defaultPaymentMethod: opt.id });
+                            notifyToast(`Paiement : ${PAYMENT_METHOD_LABELS[opt.id].label}`, 'success');
+                          }}
+                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                            active
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -2580,21 +2729,6 @@ export function ProfileView() {
                     <ChevronRight className="w-4 h-4" />
                   </span>
                 </a>
-
-                {/* Tableau de bord / Créer boutique */}
-                <button
-                  type="button"
-                  onClick={() => (myShop ? setSubTab('merchant') : setActiveTab('publier'))}
-                  className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Store className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
-                      {myShop ? 'Mon tableau de bord' : 'Créer ma boutique'}
-                    </span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                </button>
 
                 {/* Administration */}
                 {isAdmin && (
@@ -3048,9 +3182,6 @@ export function ProfileView() {
               </div>
             </section>
           </div>
-
-          {/* Installer l'application */}
-          <PWAInstallButton variant="settings" />
 
           {/* Informations de la boutique (repliable) */}
           {myShop && (

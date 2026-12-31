@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Store } from 'lucide-react';
+import { Check, Smartphone, Store } from 'lucide-react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
@@ -13,6 +13,7 @@ import {
   inferRegionFromCity,
 } from '../data/senegalLocations';
 import { hashPhoneSha256 } from '../utils/contactMatch';
+import { isSafeWaveUrl, isValidWavePhone } from '../utils/wave';
 
 export function ShopSettingsCard() {
   const { myShop, firebaseUser, canPublish, notifyToast } = useApp();
@@ -20,6 +21,8 @@ export function ShopSettingsCard() {
   const [shopName, setShopName] = useState(myShop?.name || '');
   const [shopDesc, setShopDesc] = useState(myShop?.description || '');
   const [shopPhone, setShopPhone] = useState(myShop?.phone || '');
+  const [shopWavePhone, setShopWavePhone] = useState(myShop?.wavePhone || '');
+  const [shopWaveUrl, setShopWaveUrl] = useState(myShop?.waveBusinessUrl || '');
   const [shopCity, setShopCity] = useState(myShop?.city || '');
   const [shopRegion, setShopRegion] = useState(
     myShop?.region || inferRegionFromCity(myShop?.city) || 'Dakar',
@@ -34,6 +37,8 @@ export function ShopSettingsCard() {
       setShopName(myShop.name || '');
       setShopDesc(myShop.description || '');
       setShopPhone(myShop.phone || '');
+      setShopWavePhone(myShop.wavePhone || '');
+      setShopWaveUrl(myShop.waveBusinessUrl || '');
       setShopCity(myShop.city || '');
       const inferredRegion = myShop.region || inferRegionFromCity(myShop.city) || 'Dakar';
       setShopRegion(inferredRegion);
@@ -63,6 +68,16 @@ export function ShopSettingsCard() {
       notifyToast('Le nom de la boutique doit contenir au moins 2 caractères.', 'error');
       return;
     }
+    const cleanWavePhone = clampStr(shopWavePhone, 30);
+    if (cleanWavePhone && !isValidWavePhone(cleanWavePhone)) {
+      notifyToast('Veuillez saisir un numéro Wave valide (au moins 7 chiffres).', 'error');
+      return;
+    }
+    const cleanWaveUrl = clampStr(shopWaveUrl, 300);
+    if (cleanWaveUrl && !isSafeWaveUrl(cleanWaveUrl)) {
+      notifyToast('Le lien Wave doit commencer par https:// et appartenir à wave.com.', 'error');
+      return;
+    }
     setSavingShop(true);
     try {
       const cleanPhone = clampStr(shopPhone, 30);
@@ -79,6 +94,8 @@ export function ShopSettingsCard() {
         name: cleanName,
         description: clampStr(shopDesc, 600),
         phone: cleanPhone,
+        wavePhone: cleanWavePhone,
+        waveBusinessUrl: cleanWaveUrl,
         ...(phoneHash ? { phoneHash } : {}),
         city: resolvedCity,
         region: clampStr(shopRegion, 80),
@@ -123,6 +140,33 @@ export function ShopSettingsCard() {
           placeholder="Téléphone"
           className="px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
         />
+      </div>
+      <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/60 dark:bg-sky-950/30 space-y-2.5">
+        <div className="flex items-center gap-2 text-xs font-bold text-sky-900 dark:text-sky-200">
+          <Smartphone className="w-4 h-4 text-sky-600 shrink-0" />
+          <span>Paiement Wave (reçu directement sur votre numéro)</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input
+            type="tel"
+            value={shopWavePhone}
+            onChange={(e) => setShopWavePhone(e.target.value)}
+            placeholder="Numéro Wave (sinon numéro téléphone)"
+            aria-label="Numéro Wave de la boutique"
+            className="px-3 py-2 text-sm rounded-xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-950"
+          />
+          <input
+            type="url"
+            value={shopWaveUrl}
+            onChange={(e) => setShopWaveUrl(e.target.value)}
+            placeholder="Lien Wave Business (optionnel)"
+            aria-label="Lien Wave Business de la boutique"
+            className="px-3 py-2 text-sm rounded-xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-950"
+          />
+        </div>
+        <p className="text-[11px] text-sky-800/80 dark:text-sky-300/80">
+          Si le numéro Wave est vide, vos clients verront votre numéro de téléphone principal.
+        </p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         <select

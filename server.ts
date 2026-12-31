@@ -1282,14 +1282,21 @@ app.post('/api/payments/initiate', async (req: Request, res: Response) => {
 
   const providerRef = `SC-${refPrefix}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
-  // Accept only masked mobile phone
-  const rawPhone = typeof body.phoneMasked === 'string' ? body.phoneMasked.replace(/\s+/g, '') : '';
-  const maskedPhone = rawPhone.length >= 4
-    ? `${rawPhone.slice(0, 2)}***${rawPhone.slice(-2)}`
+  // Accept only masked mobile phone digits
+  const rawPhoneDigits = typeof body.phoneMasked === 'string'
+    ? body.phoneMasked.replace(/\D/g, '')
+    : '';
+  const localDigits = rawPhoneDigits.startsWith('00221') && rawPhoneDigits.length >= 12
+    ? rawPhoneDigits.slice(5)
+    : rawPhoneDigits.startsWith('221') && rawPhoneDigits.length >= 12
+      ? rawPhoneDigits.slice(3)
+      : rawPhoneDigits;
+  const maskedPhone = localDigits.length >= 4
+    ? `${localDigits.slice(0, 2)}***${localDigits.slice(-2)}`
     : '';
   const maskedAccount = method === 'cod'
     ? 'Paiement à la livraison'
-    : (maskedPhone || 'Paiement mobile');
+    : (maskedPhone ? `Wave ${maskedPhone}` : 'Wave (numéro direct)');
 
   // Official Wave Business Checkout API when enabled by admin and WAVE_API_KEY is configured
   const launchSettings = adminDb
@@ -1313,32 +1320,40 @@ app.post('/api/payments/initiate', async (req: Request, res: Response) => {
       });
       if (waveResp.ok) {
         const waveData = (await waveResp.json()) as { id?: string; wave_launch_url?: string };
+        let safeCheckoutUrl: string | null = null;
+        if (typeof waveData.wave_launch_url === 'string') {
+          try {
+            const parsed = new URL(waveData.wave_launch_url);
+            if (
+              parsed.protocol === 'https:' &&
+              (parsed.hostname === 'wave.com' || parsed.hostname.endsWith('.wave.com'))
+            ) {
+              safeCheckoutUrl = parsed.toString();
+            }
+          } catch {
+            safeCheckoutUrl = null;
+          }
+        }
         res.json({
           mode: 'live',
           status: 'pending',
           providerRef: waveData.id || providerRef,
           sessionId: waveData.id || null,
-          checkoutUrl: waveData.wave_launch_url || null,
+          checkoutUrl: safeCheckoutUrl,
           maskedAccount,
         });
         return;
       }
     } catch {
-      res.status(502).json({ error: 'Service de paiement mobile temporairement indisponible' });
+      res.status(502).json({ error: 'Service de paiement Wave temporairement indisponible' });
       return;
     }
   }
 
-  // Sandbox fallback NEVER fakes a succeeded online payment!
+  // Direct Wave transfer to merchant's Wave phone number (NEVER fakes a succeeded payment!)
   if (method === 'wave') {
-    if (IS_PROD) {
-      res.status(503).json({
-        error: 'Paiement mobile en ligne indisponible : clé serveur non configurée.',
-      });
-      return;
-    }
     res.json({
-      mode: 'sandbox',
+      mode: 'direct',
       status: 'pending',
       providerRef,
       sessionId: null,
