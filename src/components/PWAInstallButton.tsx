@@ -62,7 +62,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
             <img
               src="./pwa-192x192.png"
               alt="SHOP CONNECT"
-              className="w-12 h-12 rounded-2xl shadow-sm shrink-0"
+              className="w-12 h-12 rounded-2xl object-cover shadow-sm shrink-0"
             />
             <div>
               <h2 id="pwa-install-title" className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -188,7 +188,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
               <img
                 src="./pwa-192x192.png"
                 alt="SHOP CONNECT"
-                className="w-12 h-12 rounded-2xl shadow-sm shrink-0"
+                className="w-12 h-12 rounded-2xl object-cover shadow-sm shrink-0"
               />
               <div className="space-y-0.5">
                 <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">

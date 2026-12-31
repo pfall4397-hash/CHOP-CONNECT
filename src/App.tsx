@@ -128,9 +128,14 @@ function MainShell() {
           <button
             type="button"
             onClick={() => setActiveTab('accueil')}
-            className="font-display text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
           >
-            SHOP CONNECT
+            <img
+              src="./pwa-192x192.png"
+              alt="Logo SHOP CONNECT"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover shadow-sm shrink-0"
+            />
+            <span>SHOP CONNECT</span>
           </button>
 
           {/* Zone 2: Single-Line Navigation Links inside Liquid Glass Capsule (Desktop) */}
@@ -230,7 +235,14 @@ function MainShell() {
       {/* Quiet Desktop Footer */}
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800 py-4 px-6 text-xs text-slate-500 dark:text-slate-400">
         <div className="w-full flex items-center justify-between gap-4">
-          <span>© {new Date().getFullYear()} SHOP CONNECT</span>
+          <span className="inline-flex items-center gap-2">
+            <img
+              src="./pwa-192x192.png"
+              alt="SHOP CONNECT"
+              className="w-5 h-5 rounded-md object-cover shrink-0"
+            />
+            <span>© {new Date().getFullYear()} SHOP CONNECT</span>
+          </span>
           <span>Paiement à la livraison</span>
         </div>
       </footer>

@@ -1221,10 +1221,12 @@ export function MessagesView() {
         } ${!activeConv ? 'items-center justify-center bg-[#f0f2f5] dark:bg-slate-950' : ''}`}
       >
         {!activeConv ? (
-          <div className="p-8 text-center space-y-2 max-w-sm">
-            <div className="w-14 h-14 rounded-full bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center mx-auto">
-              <MessageCircle className="w-7 h-7 text-emerald-600" />
-            </div>
+          <div className="p-8 text-center space-y-3 max-w-sm">
+            <img
+              src="./pwa-192x192.png"
+              alt="SHOP CONNECT"
+              className="w-16 h-16 rounded-2xl object-cover mx-auto shadow-md"
+            />
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Messagerie SHOP CONNECT
             </h3>

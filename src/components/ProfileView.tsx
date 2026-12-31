@@ -336,7 +336,11 @@ export function ProfileView() {
   if (!firebaseUser) {
     return (
       <div className="max-w-xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4">
-        <UserIcon className="w-10 h-10 text-emerald-600 mx-auto" />
+        <img
+          src="./pwa-192x192.png"
+          alt="SHOP CONNECT"
+          className="w-16 h-16 rounded-2xl object-cover mx-auto shadow-md"
+        />
         <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
           Votre espace SHOP CONNECT
         </h2>

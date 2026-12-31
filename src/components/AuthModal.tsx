@@ -226,21 +226,28 @@ export function AuthModal() {
     >
       <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xl max-h-[92dvh] flex flex-col">
         <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="min-w-0">
-            <h2 id="auth-modal-title" className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-              {mode === 'verify-email'
-                ? 'Vérification de votre e-mail'
-                : mode === 'login'
-                  ? 'Connexion à SHOP CONNECT'
-                  : mode === 'register'
-                    ? 'Créer un compte'
-                    : 'Récupération du mot de passe'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {mode === 'verify-email'
-                ? 'Validez votre adresse e-mail pour activer toutes les fonctionnalités'
-                : 'Achetez en toute confiance ou ouvrez votre boutique'}
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="./pwa-192x192.png"
+              alt="SHOP CONNECT"
+              className="w-10 h-10 rounded-xl object-cover shadow-sm shrink-0"
+            />
+            <div className="min-w-0">
+              <h2 id="auth-modal-title" className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+                {mode === 'verify-email'
+                  ? 'Vérification de votre e-mail'
+                  : mode === 'login'
+                    ? 'Connexion à SHOP CONNECT'
+                    : mode === 'register'
+                      ? 'Créer un compte'
+                      : 'Récupération du mot de passe'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {mode === 'verify-email'
+                  ? 'Validez votre adresse e-mail pour activer toutes les fonctionnalités'
+                  : 'Achetez en toute confiance ou ouvrez votre boutique'}
+              </p>
+            </div>
           </div>
           <button
             type="button"
