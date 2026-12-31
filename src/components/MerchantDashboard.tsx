@@ -32,7 +32,7 @@ import {
 } from '../utils/format';
 import { buildSecureOrderQrUrl, extractOrderIdFromQrInput } from '../utils/orderQr';
 import { getOrderReceiptCode } from '../utils/orderReceipt';
-import { buildClientLocationUrl, ClientLocationQrCard } from './ClientLocationQrCard';
+import { buildClientLocationUrl } from './ClientLocationQrCard';
 import { OrderQrVerifyModal } from './OrderQrVerifyModal';
 import { WaveProgressRing } from './WaveProgressRing';
 
@@ -1162,7 +1162,7 @@ export function MerchantDashboard({
         );
       })()}
 
-      {/* Full-Screen QR Code Page matching Sketch 3 (Retour + centered QR + Suivant) */}
+      {/* Full-Screen QR Code Page matching sketch (circular Retour + centered large QR + Suivant) */}
       {(() => {
         const orderIndex = qrModalOrderId
           ? visibleOrders.findIndex((o) => o.id === qrModalOrderId)
@@ -1170,7 +1170,7 @@ export function MerchantDashboard({
         const order = orderIndex >= 0 ? visibleOrders[orderIndex] : undefined;
         if (!order || typeof document === 'undefined') return null;
         const receiptCode = getOrderReceiptCode(order);
-        const primaryItemTitle = order.items[0]?.title || 'Produit';
+        const qrUrl = buildSecureOrderQrUrl(order.id);
         const hasNext = visibleOrders.length > 1;
         const nextOrder = hasNext
           ? visibleOrders[(orderIndex + 1) % visibleOrders.length]
@@ -1183,92 +1183,54 @@ export function MerchantDashboard({
             aria-label={`QR Code reçu ${receiptCode}`}
             className="fixed inset-0 z-[100] w-screen h-[100dvh] bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden"
           >
-            {/* Top Bar */}
-            <header className="shrink-0 px-4 pt-[calc(0.875rem+env(safe-area-inset-top,0px))] pb-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            {/* Top-left circular back button */}
+            <header className="shrink-0 px-5 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-2 flex items-center">
               <button
                 type="button"
                 onClick={() => setQrModalOrderId(null)}
-                className="min-h-[42px] px-4 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-semibold inline-flex items-center gap-2 shrink-0"
+                aria-label="Retour"
+                title="Retour"
+                className="h-12 w-12 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950"
               >
-                <ArrowLeft className="w-4 h-4" />
-                Retour
-              </button>
-              <div className="min-w-0 text-center">
-                <p className="font-mono-num text-base font-black text-emerald-600 dark:text-emerald-400 truncate">
-                  Reçu {receiptCode}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                  {orderIndex + 1} / {visibleOrders.length}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const id = order.id;
-                  setQrModalOrderId(null);
-                  setVerifiedOrderId(id);
-                }}
-                className="min-h-[42px] px-3 rounded-full border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
-              >
-                <QrCode className="w-4 h-4" />
-                <span className="hidden sm:inline">Vérifier</span>
+                <ArrowLeft className="w-5 h-5" />
               </button>
             </header>
 
-            {/* Centered QR Body */}
-            <main className="flex-1 overflow-y-auto flex flex-col items-center justify-center p-5 sm:p-8 gap-6">
-              <div className="w-full max-w-md flex flex-col items-center gap-5">
-                <ClientLocationQrCard
-                  orderId={order.id}
-                  title={`${receiptCode} · ${primaryItemTitle}`}
-                  subtitle={`${formatXOF(order.totalAmount)} · ${order.buyerName}${order.buyerPhone ? ` · ${order.buyerPhone}` : ''}`}
-                  lat={order.deliveryLat}
-                  lng={order.deliveryLng}
-                  address={order.deliveryAddress}
-                  city={order.deliveryCity}
-                  hideOrderDetails
+            {/* Centered large scannable QR code */}
+            <main className="flex-1 flex flex-col items-center justify-center px-6 py-4 gap-5 overflow-y-auto">
+              <div className="p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-center w-full max-w-[340px] aspect-square">
+                <QRCodeSVG
+                  value={qrUrl}
+                  size={280}
+                  level="M"
+                  bgColor="#ffffff"
+                  fgColor="#0f172a"
+                  includeMargin={false}
+                  className="w-full h-full max-w-[280px] max-h-[280px]"
                 />
-                <div className="w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 p-4 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400">Produit</span>
-                    <span className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[65%]">{primaryItemTitle}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400">Montant</span>
-                    <span className="font-mono-num font-extrabold text-emerald-600 dark:text-emerald-400">{formatXOF(order.totalAmount)}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400">Client</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">{order.buyerName}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 dark:text-slate-400">Statut</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">
-                      {ORDER_STATUS_LABELS[order.orderStatus]?.label || order.orderStatus}
-                    </span>
-                  </div>
-                </div>
               </div>
+              <p className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums text-center">
+                <span>{receiptCode}</span>
+                <span aria-hidden="true" className="mx-2">·</span>
+                <span>{formatXOF(order.totalAmount)}</span>
+                {hasNext && (
+                  <>
+                    <span aria-hidden="true" className="mx-2">·</span>
+                    <span>
+                      {orderIndex + 1}/{visibleOrders.length}
+                    </span>
+                  </>
+                )}
+              </p>
             </main>
 
-            {/* Footer with Suivant -> */}
-            <footer className="shrink-0 px-5 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-slate-950">
-              <button
-                type="button"
-                onClick={() => {
-                  const id = order.id;
-                  setQrModalOrderId(null);
-                  setDetailOrderId(id);
-                }}
-                className="min-h-[44px] px-4 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Détails complets
-              </button>
+            {/* Bottom-right Suivant button */}
+            <footer className="shrink-0 px-6 pt-2 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] flex items-center justify-end min-h-[72px]">
               {nextOrder && (
                 <button
                   type="button"
                   onClick={() => setQrModalOrderId(nextOrder.id)}
-                  className="min-h-[44px] px-6 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center gap-2 shadow-sm transition-colors"
+                  className="min-h-[48px] px-7 rounded-full bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-950 text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950"
                 >
                   <span>Suivant</span>
                   <ArrowRight className="w-4 h-4" />

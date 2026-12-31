@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Package, Play, ShoppingBag, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { DEFAULT_PRODUCT_PLACEHOLDER, resolveMediaUrl } from '../utils/format';
+import { DEFAULT_PRODUCT_PLACEHOLDER, isDefaultProductPlaceholder, resolveMediaUrl } from '../utils/format';
 
 // Global coordinator ensuring only ONE product video auto-plays at a time
 type PauseCallback = () => void;
@@ -51,13 +51,15 @@ export function ProductMediaCarousel({
 }: ProductMediaCarouselProps) {
   const slides = useMemo(() => {
     const items: { kind: 'video' | 'image'; url: string }[] = [];
-    if (mediaType === 'video' && videoUrl) {
+    const isVideo = mediaType === 'video' && Boolean(videoUrl);
+    if (isVideo && videoUrl) {
       items.push({ kind: 'video', url: resolveMediaUrl(videoUrl, '') });
     }
     const rawImages = imageUrls && imageUrls.length > 0 ? imageUrls : imageUrl ? [imageUrl] : [];
     const seen = new Set<string>();
     for (const raw of rawImages) {
       const url = resolveMediaUrl(raw, '');
+      if (isVideo && isDefaultProductPlaceholder(raw)) continue;
       if (url && !seen.has(url)) {
         seen.add(url);
         items.push({ kind: 'image', url });
@@ -93,7 +95,8 @@ export function ProductMediaCarousel({
 
   const current = slides[index] || slides[0];
   const hasMultiple = slides.length > 1;
-  const posterUrl = resolveMediaUrl(imageUrl, DEFAULT_PRODUCT_PLACEHOLDER);
+  const hasCustomPoster = Boolean(imageUrl && !isDefaultProductPlaceholder(imageUrl));
+  const posterUrl = hasCustomPoster ? resolveMediaUrl(imageUrl, '') : '';
   const isCurrentBroken = Boolean(current?.kind === 'image' && failedUrls.has(current.url));
 
   const stopInlineAutoplay = React.useCallback(() => {
@@ -292,7 +295,7 @@ export function ProductMediaCarousel({
                   <video
                     ref={inlineVideoRef}
                     src={current.url}
-                    poster={posterUrl !== DEFAULT_PRODUCT_PLACEHOLDER ? posterUrl : undefined}
+                    poster={posterUrl || undefined}
                     autoPlay
                     muted={isMuted}
                     loop
@@ -321,7 +324,7 @@ export function ProductMediaCarousel({
                 </>
               ) : (
                 <>
-                  {imageUrl && posterUrl !== DEFAULT_PRODUCT_PLACEHOLDER && !failedUrls.has(posterUrl) ? (
+                  {posterUrl && !failedUrls.has(posterUrl) ? (
                     <img
                       src={posterUrl}
                       alt={title}
@@ -333,7 +336,7 @@ export function ProductMediaCarousel({
                     />
                   ) : (
                     <video
-                      src={current.url}
+                      src={current.url.includes('#') ? current.url : `${current.url}#t=0.001`}
                       preload="metadata"
                       muted
                       playsInline
@@ -358,7 +361,7 @@ export function ProductMediaCarousel({
               <video
                 ref={inlineVideoRef}
                 src={current.url}
-                poster={posterUrl}
+                poster={posterUrl || undefined}
                 controls
                 disablePictureInPicture
                 controlsList="nofullscreen"
@@ -562,7 +565,7 @@ export function ProductMediaCarousel({
               {current?.kind === 'video' ? (
                 <video
                   src={current.url}
-                  poster={posterUrl}
+                  poster={posterUrl || undefined}
                   controls
                   autoPlay
                   playsInline

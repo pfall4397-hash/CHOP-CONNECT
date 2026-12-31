@@ -4,6 +4,7 @@ import {
   Camera,
   ImagePlus,
   Video,
+  Play,
   Store,
   Trash2,
   Pencil,
@@ -41,6 +42,7 @@ import {
   getApiUrl,
   getFriendlyErrorMessage,
   hasApiBackend,
+  isDefaultProductPlaceholder,
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
@@ -454,9 +456,6 @@ export function PublishView() {
         });
         setMediaType('video');
         setVideoUrl(uploaded.url);
-        if (imageUrls.length === 0) {
-          setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
-        }
         lastFailedUploadRef.current = null;
         setUploadPercent(100);
         setUploadStepLabel('Vidéo importée et prête à publier !');
@@ -521,9 +520,6 @@ export function PublishView() {
         });
         setMediaType('video');
         setVideoUrl(uploaded.url);
-        if (imageUrls.length === 0) {
-          setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
-        }
         setUploadPercent(100);
         setUploadStepLabel('Vidéo importée et prête à publier !');
         setUploadOverlayStatus('done');
@@ -650,9 +646,6 @@ export function PublishView() {
       }
       setMediaType('video');
       setVideoUrl(trimmed);
-      if (imageUrls.length === 0) {
-        setImageUrls([DEFAULT_PRODUCT_PLACEHOLDER]);
-      }
       setMediaLinkDraft('');
       setShowLinkInput(false);
       notifyToast('Lien vidéo ajouté à la publication', 'success');
@@ -793,18 +786,22 @@ export function PublishView() {
       return;
     }
 
-    const cleanImages = (
-      imageUrls.length > 0
-        ? imageUrls
-        : [DEFAULT_PRODUCT_PLACEHOLDER]
-    )
-      .slice(0, 3)
-      .map((u) => clampStr(resolveMediaUrl(u, DEFAULT_PRODUCT_PLACEHOLDER), 300));
-    const finalImage = cleanImages[0];
-    const safeShopName = clampStr(myShop.name || 'Boutique', 80) || 'Boutique';
     const cleanVideoUrl = mediaType === 'video' ? clampStr(videoUrl, 300) : '';
     const cleanAudioUrl = clampStr(audioUrl, 300);
     const finalMediaType: 'image' | 'video' = cleanVideoUrl ? 'video' : 'image';
+    const rawRealImages = imageUrls.filter((u) => u && !isDefaultProductPlaceholder(u));
+    const cleanImages = (
+      finalMediaType === 'video'
+        ? rawRealImages
+        : rawRealImages.length > 0
+          ? rawRealImages
+          : [DEFAULT_PRODUCT_PLACEHOLDER]
+    )
+      .slice(0, 3)
+      .map((u) => clampStr(resolveMediaUrl(u, finalMediaType === 'video' ? '' : DEFAULT_PRODUCT_PLACEHOLDER), 300))
+      .filter(Boolean);
+    const finalImage = cleanImages[0] || '';
+    const safeShopName = clampStr(myShop.name || 'Boutique', 80) || 'Boutique';
 
     const existingProd = editingId ? products.find((p) => p.id === editingId) : null;
     const isUnchangedExistingVideo = Boolean(existingProd && existingProd.videoUrl === cleanVideoUrl);
@@ -986,12 +983,16 @@ export function PublishView() {
     setStock(String(p.stock));
     setCategory(p.category);
     setMediaType(p.mediaType);
-    setImageUrls(
+    const editImages =
       p.imageUrls && p.imageUrls.length > 0
         ? p.imageUrls.slice(0, 3)
         : p.imageUrl
           ? [p.imageUrl]
-          : [],
+          : [];
+    setImageUrls(
+      p.mediaType === 'video'
+        ? editImages.filter((u) => u && !isDefaultProductPlaceholder(u))
+        : editImages,
     );
     setVideoUrl(p.videoUrl || '');
     setAudioUrl(p.audioUrl || '');
@@ -1675,7 +1676,7 @@ export function PublishView() {
                   <ProductMediaCarousel
                     title={title || 'Aperçu du produit'}
                     mediaType={mediaType}
-                    imageUrl={imageUrls[0] || DEFAULT_PRODUCT_PLACEHOLDER}
+                    imageUrl={imageUrls[0] || ''}
                     imageUrls={imageUrls}
                     videoUrl={videoUrl}
                     audioUrl={audioUrl}
@@ -1845,7 +1846,7 @@ export function PublishView() {
                     onClick={() => {
                       setVideoUrl('');
                       setMediaType('image');
-                      if (imageUrls.length === 1 && imageUrls[0] === DEFAULT_PRODUCT_PLACEHOLDER) {
+                      if (imageUrls.length === 1 && isDefaultProductPlaceholder(imageUrls[0])) {
                         setImageUrls([]);
                       }
                     }}
@@ -2001,50 +2002,81 @@ export function PublishView() {
                 Aucun produit publié pour le moment.
               </p>
             ) : (
-              <div className="max-h-[420px] overflow-y-auto pr-1 divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="max-h-[460px] overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5">
                 {myProducts.map((p) => (
-                  <div key={p.id} className="py-2.5 flex items-center gap-2.5">
-                    <img
-                      src={resolveMediaUrl(p.imageUrl, DEFAULT_PRODUCT_PLACEHOLDER)}
-                      alt={p.title}
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        const target = e.currentTarget;
-                        if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
-                          target.src = DEFAULT_PRODUCT_PLACEHOLDER;
-                        }
-                      }}
-                      className="w-11 h-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {p.title}
-                      </h4>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
-                        <span className="font-mono-num text-emerald-600 dark:text-emerald-400 font-semibold">
-                          {formatXOF(p.price)}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">Stock : {p.stock}</span>
-                      </div>
+                  <div
+                    key={p.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 overflow-hidden flex flex-col"
+                  >
+                    <div className="relative aspect-square w-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      {Boolean(p.videoUrl) && (p.mediaType === 'video' || !p.imageUrl || isDefaultProductPlaceholder(p.imageUrl)) && (!p.imageUrl || isDefaultProductPlaceholder(p.imageUrl)) ? (
+                        <>
+                          <video
+                            src={(() => {
+                              const resolved = resolveMediaUrl(p.videoUrl, '');
+                              return resolved && !resolved.includes('#') ? `${resolved}#t=0.001` : resolved;
+                            })()}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            aria-label={p.title}
+                            className="w-full h-full object-cover bg-slate-900"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          </span>
+                        </>
+                      ) : (
+                        <img
+                          src={resolveMediaUrl(p.imageUrl, DEFAULT_PRODUCT_PLACEHOLDER)}
+                          alt={p.title}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            if (target.src !== DEFAULT_PRODUCT_PLACEHOLDER) {
+                              target.src = DEFAULT_PRODUCT_PLACEHOLDER;
+                            }
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                      )}
                     </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleEdit(p)}
-                        aria-label="Modifier"
-                        className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteProduct(p.id)}
-                        aria-label="Supprimer"
-                        className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {p.title}
+                        </h4>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 mt-0.5 tabular-nums">
+                          <span className="font-mono-num text-emerald-600 dark:text-emerald-400 font-semibold">
+                            {formatXOF(p.price)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>Stock {p.stock}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-end gap-1 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => handleEdit(p)}
+                          aria-label={`Modifier ${p.title}`}
+                          title="Modifier"
+                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(p.id)}
+                          aria-label={`Supprimer ${p.title}`}
+                          title="Supprimer"
+                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}

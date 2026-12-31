@@ -135,6 +135,15 @@ export function isSafeMediaUrl(url?: string): boolean {
 export const DEFAULT_SHOP_PLACEHOLDER = MEDIA_ASSETS.shopDakarMode;
 export const DEFAULT_PRODUCT_PLACEHOLDER = MEDIA_ASSETS.productBoubouWax;
 
+export function isDefaultProductPlaceholder(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed === DEFAULT_PRODUCT_PLACEHOLDER) return true;
+  if (resolveBundledAssetUrl(trimmed) === DEFAULT_PRODUCT_PLACEHOLDER) return true;
+  return /product_boubou_wax/i.test(trimmed);
+}
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
 
 export function hasApiBackend(): boolean {
