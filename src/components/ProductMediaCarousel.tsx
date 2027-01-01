@@ -325,15 +325,18 @@ export function ProductMediaCarousel({
               ) : (
                 <>
                   {posterUrl && !failedUrls.has(posterUrl) ? (
-                    <img
-                      src={posterUrl}
-                      alt={title}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={() => markBroken(posterUrl)}
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                    />
+                    <>
+                      <img
+                        src={posterUrl}
+                        alt={title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => markBroken(posterUrl)}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-black/15" />
+                    </>
                   ) : (
                     <video
                       src={current.url.includes('#') ? current.url : `${current.url}#t=0.001`}
@@ -349,7 +352,7 @@ export function ProductMediaCarousel({
                     type="button"
                     onClick={toggleInlineVideo}
                     aria-label={`Lire la vidéo ${title}`}
-                    className="glass-icon-btn-dark absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-20 w-14 h-14 hover:!bg-emerald-500/85"
+                    className="glass-icon-btn-dark absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-20 w-14 h-14 transition-transform duration-200 group-hover:scale-105 hover:!bg-emerald-500/85"
                   >
                     <Play className="w-6 h-6 fill-current ml-0.5" />
                   </button>

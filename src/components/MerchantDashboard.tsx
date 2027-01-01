@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { Store, TrendingUp, Package, Truck, QrCode, MapPin, CreditCard, Search, Trash2, X, Power, Phone, ExternalLink, User, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Store, TrendingUp, Package, Truck, QrCode, MapPin, CreditCard, Search, Trash2, X, Power, Phone, ExternalLink, User, ArrowLeft, ArrowRight, Lock, Unlock, Clock } from 'lucide-react';
 import {
   collection,
   doc,
@@ -23,7 +23,9 @@ import {
   DEFAULT_PRODUCT_PLACEHOLDER,
   formatRelativeDate,
   formatXOF,
+  getApiUrl,
   getFriendlyErrorMessage,
+  hasApiBackend,
   ORDER_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   PAYMENT_STATUS_LABELS,
@@ -32,6 +34,11 @@ import {
 } from '../utils/format';
 import { buildSecureOrderQrUrl, extractOrderIdFromQrInput } from '../utils/orderQr';
 import { getOrderReceiptCode } from '../utils/orderReceipt';
+import { computeVideoUnlockStatus } from '../utils/videoUnlock';
+import {
+  computeVideoCooldownStatus,
+  formatRemainingDuration,
+} from '../utils/videoCooldown';
 import { buildClientLocationUrl } from './ClientLocationQrCard';
 import { OrderQrVerifyModal } from './OrderQrVerifyModal';
 import { WaveProgressRing } from './WaveProgressRing';
@@ -49,6 +56,8 @@ export function MerchantDashboard({
     loadingMoreOrders,
     loadMoreOrders,
     firebaseUser,
+    userProfile,
+    isAdmin,
     canPublish,
     effectiveCommissionRate,
     freeLaunchMode,
@@ -70,6 +79,66 @@ export function MerchantDashboard({
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
+  const [serverLastVideoMs, setServerLastVideoMs] = useState<number | null>(null);
+  const [cooldownNowMs, setCooldownNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!firebaseUser || isAdmin || !hasApiBackend()) {
+      setServerLastVideoMs(null);
+      return;
+    }
+    let cancelled = false;
+    firebaseUser
+      .getIdToken()
+      .then((token) =>
+        fetch(getApiUrl('/api/publish/video-status'), {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      )
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data: { lastPublishedAtMs?: number | null } | null) => {
+        if (!cancelled && data && typeof data.lastPublishedAtMs === 'number' && Number.isFinite(data.lastPublishedAtMs)) {
+          setServerLastVideoMs(data.lastPublishedAtMs);
+        }
+      })
+      .catch(() => {
+        // Firestore rules + client cooldown remain active even if API probe fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, isAdmin, products.length]);
+
+  const videoCooldown = useMemo(
+    () =>
+      computeVideoCooldownStatus({
+        products,
+        ownerId: firebaseUser?.uid,
+        lastVideoPublishedAt: userProfile?.lastVideoPublishedAt,
+        serverLastVideoMs,
+        isAdmin,
+        nowMs: cooldownNowMs,
+      }),
+    [products, firebaseUser?.uid, userProfile?.lastVideoPublishedAt, serverLastVideoMs, isAdmin, cooldownNowMs],
+  );
+
+  useEffect(() => {
+    if (videoCooldown.canPublish) return;
+    const id = window.setInterval(() => setCooldownNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, [videoCooldown.canPublish]);
+
+  const videoUnlock = useMemo(
+    () =>
+      computeVideoUnlockStatus({
+        orders,
+        products,
+        shopId: myShop?.id,
+        ownerId: firebaseUser?.uid,
+        isAdmin,
+      }),
+    [orders, products, myShop?.id, firebaseUser?.uid, isAdmin],
+  );
 
   useEffect(() => {
     if (!myShop?.id) {
@@ -744,6 +813,95 @@ export function MerchantDashboard({
                 <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {stats.deliveredOrders} / {stats.ordersCount} commande(s) livrée(s)
                 </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Video Unlock & 24h Cooldown Status (moved from PublishView) */}
+          <div
+            className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${
+              videoUnlock.unlocked && videoCooldown.canPublish
+                ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/25'
+                : videoUnlock.unlocked
+                  ? 'border-sky-200 dark:border-sky-900 bg-sky-50/60 dark:bg-sky-950/25'
+                  : 'border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+              <span className="font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                {videoUnlock.unlocked && videoCooldown.canPublish ? (
+                  <Unlock className="w-4 h-4 text-emerald-600" />
+                ) : videoUnlock.unlocked ? (
+                  <Clock className="w-4 h-4 text-sky-600" />
+                ) : (
+                  <Lock className="w-4 h-4 text-amber-600" />
+                )}
+                {videoUnlock.unlocked
+                  ? videoCooldown.canPublish
+                    ? 'Publication vidéo : Disponible (1 / 24 h)'
+                    : 'Publication vidéo en attente (1 / 24 h)'
+                  : 'Publication vidéo : Verrouillée'}
+              </span>
+              {!videoUnlock.unlocked && (
+                <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                  2 conditions requises
+                </span>
+              )}
+            </div>
+
+            {videoUnlock.unlocked && !videoCooldown.canPublish && (
+              <div className="flex items-center gap-3.5 pt-1">
+                <WaveProgressRing
+                  percent={videoCooldown.elapsedPct}
+                  size={68}
+                  tone="sky"
+                />
+                <div className="min-w-0 space-y-1 text-xs">
+                  <p className="font-bold text-slate-900 dark:text-slate-100">
+                    Prochaine vidéo autorisée le{' '}
+                    <span className="tabular-nums text-sky-700 dark:text-sky-300">
+                      {videoCooldown.nextAllowedLabel}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Temps restant :{' '}
+                    <span className="font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      {formatRemainingDuration(videoCooldown.remainingMs)}
+                    </span>{' '}
+                    · Limite appliquée côté serveur.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Clients obtenus</span>
+                  <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
+                    {videoUnlock.uniqueCustomers} / {videoUnlock.minClients}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                    style={{ width: `${videoUnlock.clientsPct}%` }}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Mentions « J’aime »</span>
+                  <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
+                    {videoUnlock.totalLikes} / {videoUnlock.minLikes}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                    style={{ width: `${videoUnlock.likesPct}%` }}
+                  />
+                </div>
               </div>
             </div>
           </div>

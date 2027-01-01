@@ -55,13 +55,13 @@ import {
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
+import { inferRegionFromCity } from '../data/senegalLocations';
+import { SmartLocationPicker } from './SmartLocationPicker';
 import {
-  REGION_NAMES,
-  getDepartments,
-  getCommunes,
-  getQuartiers,
-  inferRegionFromCity,
-} from '../data/senegalLocations';
+  loadSavedSmartLocation,
+  saveSmartLocation,
+  type SmartLocationValue,
+} from '../utils/reverseGeocode';
 import {
   addManualPhonesToHashes,
   clearContactMatchData,
@@ -152,7 +152,8 @@ export function ProfileView() {
   const [lastName, setLastName] = useState(userProfile?.lastName || '');
   const [phone, setPhone] = useState(userProfile?.phone || '');
   const [city, setCity] = useState(userProfile?.city || 'Dakar');
-  const [region, setRegion] = useState(userProfile?.region || inferRegionFromCity(userProfile?.city || 'Dakar') || 'Dakar');
+  const [country, setCountry] = useState(userProfile?.country || '');
+  const [region, setRegion] = useState(userProfile?.region || inferRegionFromCity(userProfile?.city || 'Dakar') || '');
   const [department, setDepartment] = useState(userProfile?.department || '');
   const [commune, setCommune] = useState(userProfile?.commune || '');
   const [quartier, setQuartier] = useState(userProfile?.quartier || '');
@@ -173,7 +174,6 @@ export function ProfileView() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [clientGeo, setClientGeo] = useState<GeoCoords | null>(null);
-  const [locatingClient, setLocatingClient] = useState(false);
   const [openOrderQrIds, setOpenOrderQrIds] = useState<Record<string, boolean>>({});
   const [updatingOrderGeoId, setUpdatingOrderGeoId] = useState<string | null>(null);
   const [courierBusyOrderId, setCourierBusyOrderId] = useState<string | null>(null);
@@ -237,15 +237,19 @@ export function ProfileView() {
       setFirstName(userProfile.firstName || nameParts[0] || '');
       setLastName(userProfile.lastName || nameParts.slice(1).join(' ') || '');
       setPhone(userProfile.phone || '');
-      const nextCity = userProfile.city || 'Dakar';
+      const savedLocal = loadSavedSmartLocation(firebaseUser?.uid);
+      const nextCity = userProfile.city || savedLocal?.city || 'Dakar';
       setCity(nextCity);
-      setRegion(userProfile.region || inferRegionFromCity(nextCity) || 'Dakar');
-      setDepartment(userProfile.department || '');
-      setCommune(userProfile.commune || '');
-      setQuartier(userProfile.quartier || '');
-      setAddress(userProfile.address || '');
+      setCountry(userProfile.country || savedLocal?.country || '');
+      setRegion(userProfile.region || savedLocal?.region || inferRegionFromCity(nextCity) || '');
+      setDepartment(userProfile.department || savedLocal?.department || '');
+      setCommune(userProfile.commune || savedLocal?.commune || '');
+      setQuartier(userProfile.quartier || savedLocal?.quartier || '');
+      setAddress(userProfile.address || savedLocal?.address || '');
       if (typeof userProfile.lat === 'number' && typeof userProfile.lng === 'number') {
         setClientGeo({ lat: userProfile.lat, lng: userProfile.lng });
+      } else if (typeof savedLocal?.lat === 'number' && typeof savedLocal?.lng === 'number') {
+        setClientGeo({ lat: savedLocal.lat, lng: savedLocal.lng });
       }
     }
   }, [userProfile, firebaseUser]);
@@ -438,30 +442,48 @@ export function ProfileView() {
     }
   };
 
-  const handleRefreshProfileGps = async () => {
+  const handleSaveSmartLocation = async (loc: SmartLocationValue) => {
     if (!firebaseUser.emailVerified) {
-      notifyToast('Veuillez vérifier votre e-mail avant d’actualiser votre position.', 'info');
+      notifyToast('Veuillez vérifier votre e-mail avant d’enregistrer votre localisation.', 'info');
       return;
     }
-    setLocatingClient(true);
-    try {
-      const coords = await requestBrowserLocation();
-      setClientGeo(coords);
-      try {
-        localStorage.setItem(`shopconnect_client_geo_${firebaseUser.uid}`, JSON.stringify(coords));
-      } catch {
-        // ignore storage errors
-      }
-      await updateUserProfile({
-        lat: Number(coords.lat.toFixed(6)),
-        lng: Number(coords.lng.toFixed(6)),
-      });
-      notifyToast('Localisation GPS actualisée et enregistrée !', 'success');
-    } catch (err) {
-      notifyToast(err instanceof Error ? err.message : 'Localisation impossible', 'error');
-    } finally {
-      setLocatingClient(false);
+    const derivedCity = clampStr(loc.commune || loc.city || loc.department || loc.region, 80) || city || 'Dakar';
+    setCountry(loc.country);
+    setRegion(loc.region);
+    setDepartment(loc.department);
+    setCommune(loc.commune);
+    setQuartier(loc.quartier);
+    setCity(derivedCity);
+    if (typeof loc.lat === 'number' && typeof loc.lng === 'number') {
+      setClientGeo({ lat: loc.lat, lng: loc.lng });
     }
+    saveSmartLocation({ ...loc, city: derivedCity }, firebaseUser.uid);
+    await updateUserProfile({
+      country: clampStr(loc.country, 80),
+      region: clampStr(loc.region, 80),
+      department: clampStr(loc.department, 80),
+      commune: clampStr(loc.commune, 80),
+      quartier: clampStr(loc.quartier, 80),
+      city: derivedCity,
+      ...(typeof loc.lat === 'number' && typeof loc.lng === 'number'
+        ? { lat: Number(loc.lat.toFixed(6)), lng: Number(loc.lng.toFixed(6)) }
+        : {}),
+    });
+    if (myShop) {
+      await updateDoc(doc(db, 'shops', myShop.id), {
+        country: clampStr(loc.country, 80),
+        region: clampStr(loc.region, 80),
+        department: clampStr(loc.department, 80),
+        commune: clampStr(loc.commune || derivedCity, 80),
+        quartier: clampStr(loc.quartier, 80),
+        city: derivedCity,
+        ...(typeof loc.lat === 'number' && typeof loc.lng === 'number'
+          ? { lat: Number(loc.lat.toFixed(6)), lng: Number(loc.lng.toFixed(6)) }
+          : {}),
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    }
+    notifyToast('Localisation enregistrée dans votre profil !', 'success');
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -479,16 +501,30 @@ export function ProfileView() {
       return;
     }
     const derivedCity = clampStr(commune || department || city || region, 80) || 'Dakar';
+    saveSmartLocation(
+      {
+        country,
+        region,
+        department,
+        commune,
+        quartier,
+        city: derivedCity,
+        address,
+        ...(clientGeo ? { lat: clientGeo.lat, lng: clientGeo.lng } : {}),
+      },
+      firebaseUser.uid,
+    );
     await updateUserProfile({
       displayName: cleanName,
       ...(cleanFirst ? { firstName: cleanFirst } : {}),
       ...(cleanLast ? { lastName: cleanLast } : {}),
       phone,
+      country: clampStr(country, 80),
       city: derivedCity,
       region: clampStr(region, 80),
       department: clampStr(department, 80),
       commune: clampStr(commune, 80),
-      quartier: clampStr(quartier, 100),
+      quartier: clampStr(quartier, 80),
       address,
       ...(clientGeo ? { lat: Number(clientGeo.lat.toFixed(6)), lng: Number(clientGeo.lng.toFixed(6)) } : {}),
       themePreference: theme,
@@ -791,9 +827,6 @@ export function ProfileView() {
   };
 
   const isDeactivated = userProfile?.accountStatus === 'deactivated';
-  const availableDepartments = getDepartments(region);
-  const availableCommunes = getCommunes(region, department);
-  const availableQuartiers = getQuartiers(region, department, commune);
 
   const subPageTitle =
     subTab === 'orders'
@@ -2248,117 +2281,33 @@ export function ProfileView() {
               </div>
             </div>
 
-            {/* Automatic GPS Localization with Actualiser button (Sketch 6) */}
-            <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5 min-w-0">
-                <MapPin className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                    Localisation GPS automatique
-                  </p>
-                  <p className="text-xs font-mono-num text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                    {clientGeo
-                      ? `${clientGeo.lat.toFixed(5)}, ${clientGeo.lng.toFixed(5)}`
-                      : 'Position GPS non enregistrée'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={locatingClient}
-                onClick={() => void handleRefreshProfileGps()}
-                className="min-h-[40px] px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${locatingClient ? 'animate-spin' : ''}`} />
-                {locatingClient ? 'Localisation...' : 'Actualiser'}
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
-                <MapPin className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Localisation locale (Région → Département → Commune → Quartier)</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] text-slate-500 mb-1">Région</label>
-                  <select
-                    value={region}
-                    onChange={(e) => {
-                      const nextRegion = e.target.value;
-                      setRegion(nextRegion);
-                      setDepartment('');
-                      setCommune('');
-                      setQuartier('');
-                      setCity(nextRegion);
-                    }}
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    {REGION_NAMES.map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-500 mb-1">Département</label>
-                  <select
-                    value={department}
-                    onChange={(e) => {
-                      setDepartment(e.target.value);
-                      setCommune('');
-                      setQuartier('');
-                    }}
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    <option value="">Sélectionner...</option>
-                    {availableDepartments.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-500 mb-1">Commune</label>
-                  <select
-                    value={commune}
-                    onChange={(e) => {
-                      const nextCom = e.target.value;
-                      setCommune(nextCom);
-                      setQuartier('');
-                      if (nextCom) setCity(nextCom);
-                    }}
-                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    <option value="">Sélectionner...</option>
-                    {availableCommunes.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-500 mb-1">Quartier</label>
-                  {availableQuartiers.length > 0 ? (
-                    <select
-                      value={quartier}
-                      onChange={(e) => setQuartier(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                    >
-                      <option value="">Sélectionner...</option>
-                      {availableQuartiers.map((q) => (
-                        <option key={q} value={q}>{q}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={quartier}
-                      onChange={(e) => setQuartier(e.target.value)}
-                      placeholder="Ex : Liberté 6, Grand Yoff..."
-                      className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
+            {/* Smart automatic GPS localization */}
+            <SmartLocationPicker
+              userId={firebaseUser.uid}
+              title="Ma localisation automatique"
+              value={{
+                country,
+                region,
+                department,
+                commune,
+                quartier,
+                city,
+                address,
+                ...(clientGeo ? { lat: clientGeo.lat, lng: clientGeo.lng } : {}),
+              }}
+              onChange={(next) => {
+                setCountry(next.country);
+                setRegion(next.region);
+                setDepartment(next.department);
+                setCommune(next.commune);
+                setQuartier(next.quartier);
+                if (next.city) setCity(next.city);
+                if (typeof next.lat === 'number' && typeof next.lng === 'number') {
+                  setClientGeo({ lat: next.lat, lng: next.lng });
+                }
+              }}
+              onSave={handleSaveSmartLocation}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>

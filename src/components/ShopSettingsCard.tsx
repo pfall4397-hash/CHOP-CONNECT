@@ -4,16 +4,15 @@ import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { db, logFirestoreError, OperationType } from '../firebase';
 import { clampStr, getFriendlyErrorMessage } from '../utils/format';
-import {
-  REGION_NAMES,
-  getCommunes,
-  getCoordsForLocation,
-  getDepartments,
-  getQuartiers,
-  inferRegionFromCity,
-} from '../data/senegalLocations';
+import { getCoordsForLocation, inferRegionFromCity } from '../data/senegalLocations';
 import { hashPhoneSha256 } from '../utils/contactMatch';
 import { isSafeWaveUrl, isValidWavePhone } from '../utils/wave';
+import { SmartLocationPicker } from './SmartLocationPicker';
+import {
+  loadSavedSmartLocation,
+  saveSmartLocation,
+  type SmartLocationValue,
+} from '../utils/reverseGeocode';
 
 export function ShopSettingsCard() {
   const { myShop, firebaseUser, canPublish, notifyToast } = useApp();
@@ -23,13 +22,19 @@ export function ShopSettingsCard() {
   const [shopPhone, setShopPhone] = useState(myShop?.phone || '');
   const [shopWavePhone, setShopWavePhone] = useState(myShop?.wavePhone || '');
   const [shopWaveUrl, setShopWaveUrl] = useState(myShop?.waveBusinessUrl || '');
-  const [shopCity, setShopCity] = useState(myShop?.city || '');
-  const [shopRegion, setShopRegion] = useState(
-    myShop?.region || inferRegionFromCity(myShop?.city) || 'Dakar',
-  );
-  const [shopDepartment, setShopDepartment] = useState(myShop?.department || '');
-  const [shopCommune, setShopCommune] = useState(myShop?.commune || myShop?.city || '');
-  const [shopQuartier, setShopQuartier] = useState(myShop?.quartier || '');
+  const [location, setLocation] = useState<SmartLocationValue>(() => {
+    const saved = loadSavedSmartLocation(firebaseUser?.uid);
+    return {
+      country: myShop?.country || saved?.country || '',
+      region: myShop?.region || saved?.region || inferRegionFromCity(myShop?.city) || '',
+      department: myShop?.department || saved?.department || '',
+      commune: myShop?.commune || myShop?.city || saved?.commune || '',
+      quartier: myShop?.quartier || saved?.quartier || '',
+      city: myShop?.city || saved?.city || '',
+      lat: typeof myShop?.lat === 'number' ? myShop.lat : saved?.lat,
+      lng: typeof myShop?.lng === 'number' ? myShop.lng : saved?.lng,
+    };
+  });
   const [savingShop, setSavingShop] = useState(false);
 
   useEffect(() => {
@@ -39,13 +44,16 @@ export function ShopSettingsCard() {
       setShopPhone(myShop.phone || '');
       setShopWavePhone(myShop.wavePhone || '');
       setShopWaveUrl(myShop.waveBusinessUrl || '');
-      setShopCity(myShop.city || '');
-      const inferredRegion = myShop.region || inferRegionFromCity(myShop.city) || 'Dakar';
-      setShopRegion(inferredRegion);
-      const depts = getDepartments(inferredRegion);
-      setShopDepartment(myShop.department || depts[0] || '');
-      setShopCommune(myShop.commune || myShop.city || '');
-      setShopQuartier(myShop.quartier || '');
+      setLocation((prev) => ({
+        country: myShop.country ?? prev.country,
+        region: myShop.region || inferRegionFromCity(myShop.city) || prev.region,
+        department: myShop.department ?? prev.department,
+        commune: myShop.commune || myShop.city || prev.commune,
+        quartier: myShop.quartier ?? prev.quartier,
+        city: myShop.city || prev.city,
+        lat: typeof myShop.lat === 'number' ? myShop.lat : prev.lat,
+        lng: typeof myShop.lng === 'number' ? myShop.lng : prev.lng,
+      }));
     }
   }, [myShop]);
 
@@ -53,9 +61,35 @@ export function ShopSettingsCard() {
     return null;
   }
 
-  const shopDepartments = getDepartments(shopRegion);
-  const shopCommunes = getCommunes(shopRegion, shopDepartment);
-  const shopQuartiers = getQuartiers(shopRegion, shopDepartment, shopCommune);
+  const persistShopLocation = async (loc: SmartLocationValue) => {
+    if (!firebaseUser.emailVerified) {
+      notifyToast('Veuillez vérifier votre e-mail avant de modifier votre boutique.', 'info');
+      return;
+    }
+    const resolvedCity =
+      clampStr(loc.commune || loc.city || loc.region, 80) || myShop.city || 'Dakar';
+    const coords =
+      typeof loc.lat === 'number' && typeof loc.lng === 'number'
+        ? { lat: Number(loc.lat.toFixed(6)), lng: Number(loc.lng.toFixed(6)) }
+        : getCoordsForLocation({
+            region: loc.region,
+            department: loc.department,
+            commune: loc.commune,
+            city: resolvedCity,
+          });
+    saveSmartLocation({ ...loc, city: resolvedCity }, firebaseUser.uid);
+    await updateDoc(doc(db, 'shops', myShop.id), {
+      country: clampStr(loc.country, 80),
+      city: resolvedCity,
+      region: clampStr(loc.region, 80),
+      department: clampStr(loc.department, 80),
+      commune: clampStr(loc.commune || resolvedCity, 80),
+      quartier: clampStr(loc.quartier, 80),
+      ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    notifyToast('Localisation de la boutique enregistrée', 'success');
+  };
 
   const handleSaveShop = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,13 +117,17 @@ export function ShopSettingsCard() {
       const cleanPhone = clampStr(shopPhone, 30);
       const phoneHash = cleanPhone ? await hashPhoneSha256(cleanPhone) : '';
       const resolvedCity =
-        clampStr(shopCommune || shopCity || shopRegion, 80) || myShop.city || 'Dakar';
-      const coords = getCoordsForLocation({
-        region: shopRegion,
-        department: shopDepartment,
-        commune: shopCommune,
-        city: resolvedCity,
-      });
+        clampStr(location.commune || location.city || location.region, 80) || myShop.city || 'Dakar';
+      const coords =
+        typeof location.lat === 'number' && typeof location.lng === 'number'
+          ? { lat: Number(location.lat.toFixed(6)), lng: Number(location.lng.toFixed(6)) }
+          : getCoordsForLocation({
+              region: location.region,
+              department: location.department,
+              commune: location.commune,
+              city: resolvedCity,
+            });
+      saveSmartLocation({ ...location, city: resolvedCity }, firebaseUser.uid);
       await updateDoc(doc(db, 'shops', myShop.id), {
         name: cleanName,
         description: clampStr(shopDesc, 600),
@@ -97,11 +135,12 @@ export function ShopSettingsCard() {
         wavePhone: cleanWavePhone,
         waveBusinessUrl: cleanWaveUrl,
         ...(phoneHash ? { phoneHash } : {}),
+        country: clampStr(location.country, 80),
         city: resolvedCity,
-        region: clampStr(shopRegion, 80),
-        department: clampStr(shopDepartment, 80),
-        commune: clampStr(shopCommune || resolvedCity, 80),
-        quartier: clampStr(shopQuartier, 80),
+        region: clampStr(location.region, 80),
+        department: clampStr(location.department, 80),
+        commune: clampStr(location.commune || resolvedCity, 80),
+        quartier: clampStr(location.quartier, 80),
         ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
         updatedAt: serverTimestamp(),
       });
@@ -168,77 +207,15 @@ export function ShopSettingsCard() {
           Si le numéro Wave est vide, vos clients verront votre numéro de téléphone principal.
         </p>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <select
-          value={shopRegion}
-          onChange={(e) => {
-            const r = e.target.value;
-            setShopRegion(r);
-            const d = getDepartments(r)[0] || '';
-            setShopDepartment(d);
-            const c = getCommunes(r, d)[0] || '';
-            setShopCommune(c);
-            setShopCity(c || r);
-            setShopQuartier(getQuartiers(r, d, c)[0] || '');
-          }}
-          aria-label="Région de la boutique"
-          className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-        >
-          {REGION_NAMES.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
-        <select
-          value={shopDepartment}
-          onChange={(e) => {
-            const d = e.target.value;
-            setShopDepartment(d);
-            const c = getCommunes(shopRegion, d)[0] || '';
-            setShopCommune(c);
-            setShopCity(c || shopRegion);
-            setShopQuartier(getQuartiers(shopRegion, d, c)[0] || '');
-          }}
-          aria-label="Département de la boutique"
-          className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-        >
-          {shopDepartments.map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-        </select>
-        <select
-          value={shopCommune}
-          onChange={(e) => {
-            const c = e.target.value;
-            setShopCommune(c);
-            setShopCity(c);
-            setShopQuartier(getQuartiers(shopRegion, shopDepartment, c)[0] || '');
-          }}
-          aria-label="Commune de la boutique"
-          className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-        >
-          {shopCommunes.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <select
-          value={shopQuartier}
-          onChange={(e) => setShopQuartier(e.target.value)}
-          aria-label="Quartier de la boutique"
-          className="px-2.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-        >
-          {shopQuartiers.map((q) => (
-            <option key={q} value={q}>
-              {q}
-            </option>
-          ))}
-        </select>
-      </div>
+
+      <SmartLocationPicker
+        userId={firebaseUser.uid}
+        title="Localisation de la boutique"
+        value={location}
+        onChange={setLocation}
+        onSave={persistShopLocation}
+      />
+
       <textarea
         rows={2}
         value={shopDesc}

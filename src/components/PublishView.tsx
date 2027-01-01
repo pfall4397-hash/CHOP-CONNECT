@@ -25,9 +25,9 @@ import {
   ZoomOut,
   Lock,
   Unlock,
-  MapPin,
   CheckCircle2,
   Clock,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
@@ -46,14 +46,7 @@ import {
   resolveMediaUrl,
   sanitizeId,
 } from '../utils/format';
-import {
-  REGION_NAMES,
-  getDepartments,
-  getCommunes,
-  getQuartiers,
-  getCoordsForLocation,
-  inferRegionFromCity,
-} from '../data/senegalLocations';
+import { getCoordsForLocation, inferRegionFromCity } from '../data/senegalLocations';
 import { hashPhoneSha256 } from '../utils/contactMatch';
 import { getMediaErrorMessage, getSupportedVideoMimeType, requestMediaStream } from '../utils/mediaPermissions';
 import { computeVideoUnlockStatus } from '../utils/videoUnlock';
@@ -62,8 +55,14 @@ import {
   formatNextVideoAllowedTime,
   formatRemainingDuration,
 } from '../utils/videoCooldown';
-import { WaveProgressRing } from './WaveProgressRing';
 import { ProductMediaCarousel } from './ProductMediaCarousel';
+import { SmartLocationPicker } from './SmartLocationPicker';
+import {
+  loadSavedSmartLocation,
+  saveSmartLocation,
+  type SmartLocationValue,
+} from '../utils/reverseGeocode';
+import { extractVideoFrame, probeVideoMetadata } from '../utils/videoFrame';
 
 export function PublishView() {
   const {
@@ -166,11 +165,21 @@ export function PublishView() {
   const accountPhotoUrl = userProfile?.photoUrl || firebaseUser?.photoURL || '';
   const [shopName, setShopName] = useState('');
   const [shopCategory, setShopCategory] = useState<ProductCategory>('Mode & Wax');
-  const [shopCity, setShopCity] = useState(userProfile?.city || 'Dakar');
-  const [shopRegion, setShopRegion] = useState(userProfile?.region || inferRegionFromCity(userProfile?.city || 'Dakar') || 'Dakar');
-  const [shopDepartment, setShopDepartment] = useState(userProfile?.department || '');
-  const [shopCommune, setShopCommune] = useState(userProfile?.commune || '');
-  const [shopQuartier, setShopQuartier] = useState(userProfile?.quartier || '');
+  const savedLocalLoc = loadSavedSmartLocation(firebaseUser?.uid);
+  const [shopCity, setShopCity] = useState(userProfile?.city || savedLocalLoc?.city || 'Dakar');
+  const [shopCountry, setShopCountry] = useState(userProfile?.country || savedLocalLoc?.country || '');
+  const [shopRegion, setShopRegion] = useState(
+    userProfile?.region || savedLocalLoc?.region || inferRegionFromCity(userProfile?.city || '') || '',
+  );
+  const [shopDepartment, setShopDepartment] = useState(userProfile?.department || savedLocalLoc?.department || '');
+  const [shopCommune, setShopCommune] = useState(userProfile?.commune || savedLocalLoc?.commune || '');
+  const [shopQuartier, setShopQuartier] = useState(userProfile?.quartier || savedLocalLoc?.quartier || '');
+  const [shopLat, setShopLat] = useState<number | undefined>(
+    typeof userProfile?.lat === 'number' ? userProfile.lat : savedLocalLoc?.lat,
+  );
+  const [shopLng, setShopLng] = useState<number | undefined>(
+    typeof userProfile?.lng === 'number' ? userProfile.lng : savedLocalLoc?.lng,
+  );
   const [shopPhone, setShopPhone] = useState(userProfile?.phone || '+221 ');
   const [shopEmail, setShopEmail] = useState(userProfile?.email || firebaseUser?.email || '');
   const [shopDesc, setShopDesc] = useState('');
@@ -197,13 +206,18 @@ export function PublishView() {
       emailPrefilledRef.current = true;
       setShopEmail(nextEmail);
     }
-    if (userProfile?.city && !cityPrefilledRef.current) {
+    if ((userProfile?.city || userProfile?.country || userProfile?.region) && !cityPrefilledRef.current) {
       cityPrefilledRef.current = true;
-      setShopCity(userProfile.city);
-      setShopRegion(userProfile.region || inferRegionFromCity(userProfile.city) || 'Dakar');
+      if (userProfile.country) setShopCountry(userProfile.country);
+      if (userProfile.city) setShopCity(userProfile.city);
+      setShopRegion(userProfile.region || inferRegionFromCity(userProfile.city) || '');
       setShopDepartment(userProfile.department || '');
       setShopCommune(userProfile.commune || '');
       setShopQuartier(userProfile.quartier || '');
+      if (typeof userProfile.lat === 'number' && typeof userProfile.lng === 'number') {
+        setShopLat(userProfile.lat);
+        setShopLng(userProfile.lng);
+      }
     }
   }, [accountPhotoUrl, userProfile, firebaseUser]);
 
@@ -218,19 +232,42 @@ export function PublishView() {
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [videoUrl, setVideoUrl] = useState('');
   const [audioUrl, setAudioUrl] = useState('');
+  const [localVideoFile, setLocalVideoFile] = useState<File | null>(null);
+  const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [frameExtractorOpen, setFrameExtractorOpen] = useState(false);
+  const [frameTimeSec, setFrameTimeSec] = useState(0.5);
+  const [extractingFrame, setExtractingFrame] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadPercent, setUploadPercent] = useState(0);
   const [uploadStepLabel, setUploadStepLabel] = useState('');
   const [uploadOverlayOpen, setUploadOverlayOpen] = useState(false);
   const [uploadOverlayStatus, setUploadOverlayStatus] = useState<'active' | 'done' | 'error'>('active');
   const [uploadOverlayError, setUploadOverlayError] = useState('');
-  const lastFailedUploadRef = useRef<{ files: File[]; expected: 'image' | 'video' | 'audio' | 'logo' } | null>(null);
+  const lastFailedUploadRef = useRef<{ files: File[]; expected: 'image' | 'video' | 'audio' | 'logo' | 'cover' } | null>(null);
   const [mediaLinkDraft, setMediaLinkDraft] = useState('');
   const [submittingProduct, setSubmittingProduct] = useState(false);
   const [catalogExpanded, setCatalogExpanded] = useState(false);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [previewZoomed, setPreviewZoomed] = useState(false);
+  const extractorVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localVideoPreviewUrl = useMemo(
+    () => (localVideoFile ? URL.createObjectURL(localVideoFile) : ''),
+    [localVideoFile],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (localVideoPreviewUrl) {
+        URL.revokeObjectURL(localVideoPreviewUrl);
+      }
+    };
+  }, [localVideoPreviewUrl]);
+
+  const videoCoverUrl = useMemo(() => {
+    const candidate = imageUrls.find((u) => u && !isDefaultProductPlaceholder(u));
+    return candidate || '';
+  }, [imageUrls]);
 
   // Camera & Video Recorder State
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -456,11 +493,20 @@ export function PublishView() {
         });
         setMediaType('video');
         setVideoUrl(uploaded.url);
+        setLocalVideoFile(file);
+        setFrameExtractorOpen(true);
+        setFrameTimeSec(0.4);
+        probeVideoMetadata(file)
+          .then((meta) => {
+            setVideoDurationSec(meta.duration || 0);
+            if (meta.duration > 0) setFrameTimeSec(Math.min(1, Number((meta.duration * 0.15).toFixed(2))));
+          })
+          .catch(() => setVideoDurationSec(0));
         lastFailedUploadRef.current = null;
         setUploadPercent(100);
-        setUploadStepLabel('Vidéo importée et prête à publier !');
+        setUploadStepLabel('Vidéo importée ! Ajoutez maintenant une image de couverture.');
         setUploadOverlayStatus('done');
-        notifyToast('Vidéo enregistrée et prête à publier', 'success');
+        notifyToast('Vidéo enregistrée. Ajoutez une image de couverture avant de publier.', 'success');
         window.setTimeout(() => setUploadOverlayOpen(false), 900);
       } catch (err) {
         const msg = getFriendlyErrorMessage(err, 'Erreur vidéo');
@@ -487,7 +533,7 @@ export function PublishView() {
     }
   };
 
-  const runMediaUpload = async (files: File[], expected: 'image' | 'video' | 'audio' | 'logo') => {
+  const runMediaUpload = async (files: File[], expected: 'image' | 'video' | 'audio' | 'logo' | 'cover') => {
     setUploadingMedia(true);
     setUploadOverlayOpen(true);
     setUploadOverlayStatus('active');
@@ -496,11 +542,13 @@ export function PublishView() {
     setUploadStepLabel(
       expected === 'video'
         ? 'Téléversement de la vidéo...'
-        : expected === 'audio'
-          ? 'Téléversement de l’audio...'
-          : expected === 'logo'
-            ? 'Téléversement du logo...'
-            : `Téléversement de ${files.length > 1 ? `${files.length} photos` : 'la photo'}...`,
+        : expected === 'cover'
+          ? 'Téléversement de l’image de couverture...'
+          : expected === 'audio'
+            ? 'Téléversement de l’audio...'
+            : expected === 'logo'
+              ? 'Téléversement du logo...'
+              : `Téléversement de ${files.length > 1 ? `${files.length} photos` : 'la photo'}...`,
     );
     lastFailedUploadRef.current = { files, expected };
     try {
@@ -514,16 +562,39 @@ export function PublishView() {
         setUploadStepLabel('Logo importé avec succès !');
         setUploadOverlayStatus('done');
         notifyToast('Logo importé avec succès', 'success');
-      } else if (expected === 'video') {
+      } else if (expected === 'cover') {
         const uploaded = await uploadMediaFile(files[0], (pct) => {
+          setUploadPercent(Math.max(2, Math.min(99, pct)));
+        });
+        setImageUrls((prev) => {
+          const rest = prev.filter((u) => u && !isDefaultProductPlaceholder(u) && u !== uploaded.url);
+          return [uploaded.url, ...rest].slice(0, 3);
+        });
+        setFrameExtractorOpen(false);
+        setUploadPercent(100);
+        setUploadStepLabel('Image de couverture enregistrée !');
+        setUploadOverlayStatus('done');
+        notifyToast('Image de couverture ajoutée à la vidéo', 'success');
+      } else if (expected === 'video') {
+        const videoFile = files[0];
+        const uploaded = await uploadMediaFile(videoFile, (pct) => {
           setUploadPercent(Math.max(2, Math.min(99, pct)));
         });
         setMediaType('video');
         setVideoUrl(uploaded.url);
+        setLocalVideoFile(videoFile);
+        setFrameExtractorOpen(true);
+        setFrameTimeSec(0.4);
+        probeVideoMetadata(videoFile)
+          .then((meta) => {
+            setVideoDurationSec(meta.duration || 0);
+            if (meta.duration > 0) setFrameTimeSec(Math.min(1, Number((meta.duration * 0.15).toFixed(2))));
+          })
+          .catch(() => setVideoDurationSec(0));
         setUploadPercent(100);
-        setUploadStepLabel('Vidéo importée et prête à publier !');
+        setUploadStepLabel('Vidéo importée ! Choisissez une image de couverture.');
         setUploadOverlayStatus('done');
-        notifyToast('Vidéo importée avec succès', 'success');
+        notifyToast('Vidéo importée. Ajoutez une image de couverture avant de publier.', 'success');
       } else if (expected === 'audio') {
         const uploaded = await uploadMediaFile(files[0], (pct) => {
           setUploadPercent(Math.max(2, Math.min(99, pct)));
@@ -573,7 +644,29 @@ export function PublishView() {
     }
   };
 
-  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>, expected: 'image' | 'video' | 'audio' | 'logo') => {
+  const handleExtractCoverFrame = async () => {
+    const source = localVideoFile || videoUrl;
+    if (!source) return;
+    setExtractingFrame(true);
+    try {
+      const frameFile = await extractVideoFrame(source, frameTimeSec);
+      await runMediaUpload([frameFile], 'cover');
+    } catch (err) {
+      notifyToast(
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’extraire une image. Choisissez une image depuis votre galerie.',
+        'error',
+      );
+    } finally {
+      setExtractingFrame(false);
+    }
+  };
+
+  const handleGalleryUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    expected: 'image' | 'video' | 'audio' | 'logo' | 'cover',
+  ) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0) return;
@@ -695,7 +788,22 @@ export function PublishView() {
       return;
     }
     const cleanCity = clampStr(shopCommune || shopDepartment || shopCity || shopRegion, 80) || 'Dakar';
-    const coords = getCoordsForLocation({ region: shopRegion, commune: shopCommune, city: cleanCity });
+    const coords =
+      typeof shopLat === 'number' && typeof shopLng === 'number'
+        ? { lat: Number(shopLat.toFixed(6)), lng: Number(shopLng.toFixed(6)) }
+        : getCoordsForLocation({ region: shopRegion, commune: shopCommune, city: cleanCity });
+    saveSmartLocation(
+      {
+        country: shopCountry,
+        region: shopRegion,
+        department: shopDepartment,
+        commune: shopCommune,
+        quartier: shopQuartier,
+        city: cleanCity,
+        ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+      },
+      firebaseUser.uid,
+    );
     const phoneHash = await hashPhoneSha256(shopPhone).catch(() => '');
     setCreatingShop(true);
     const shopId = sanitizeId(`shop_${firebaseUser.uid.slice(0, 12)}_${Date.now().toString(36)}`);
@@ -710,11 +818,12 @@ export function PublishView() {
         phone: clampStr(shopPhone, 30),
         ...(phoneHash ? { phoneHash } : {}),
         email: clampStr(shopEmail || firebaseUser.email || '', 120),
+        country: clampStr(shopCountry, 80),
         city: cleanCity,
         region: clampStr(shopRegion, 80),
         department: clampStr(shopDepartment, 80),
         commune: clampStr(shopCommune, 80),
-        quartier: clampStr(shopQuartier, 100),
+        quartier: clampStr(shopQuartier, 80),
         ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
         isVerified: false,
         isActive: true,
@@ -753,6 +862,9 @@ export function PublishView() {
     setImageUrls([]);
     setVideoUrl('');
     setAudioUrl('');
+    setLocalVideoFile(null);
+    setVideoDurationSec(0);
+    setFrameExtractorOpen(false);
     setMediaLinkDraft('');
     setShowLinkInput(false);
   };
@@ -807,6 +919,13 @@ export function PublishView() {
     const isUnchangedExistingVideo = Boolean(existingProd && existingProd.videoUrl === cleanVideoUrl);
 
     if (finalMediaType === 'video' && !isUnchangedExistingVideo) {
+      if (!finalImage) {
+        notifyToast(
+          'Veuillez ajouter une image de couverture pour votre vidéo (depuis la galerie ou extraite de la vidéo).',
+          'error',
+        );
+        return;
+      }
       if (!videoUnlock.unlocked) {
         notifyToast(
           `Publication vidéo verrouillée : atteignez ${videoUnlock.minLikes} « J’aime » et ${videoUnlock.minClients} clients.`,
@@ -823,12 +942,21 @@ export function PublishView() {
       }
     }
 
-    const shopLocCity = clampStr(myShop.commune || myShop.city || userProfile?.city || 'Dakar', 80);
-    const shopLocRegion = clampStr(myShop.region || inferRegionFromCity(shopLocCity) || userProfile?.region || 'Dakar', 80);
+    const savedLoc = loadSavedSmartLocation(firebaseUser.uid);
+    const shopLocCountry = clampStr(myShop.country || userProfile?.country || savedLoc?.country || '', 80);
+    const shopLocCity = clampStr(myShop.commune || myShop.city || userProfile?.city || savedLoc?.city || 'Dakar', 80);
+    const shopLocRegion = clampStr(myShop.region || inferRegionFromCity(shopLocCity) || userProfile?.region || savedLoc?.region || '', 80);
+    const shopLocDept = clampStr(myShop.department || userProfile?.department || savedLoc?.department || '', 80);
+    const shopLocCommune = clampStr(myShop.commune || userProfile?.commune || savedLoc?.commune || '', 80);
+    const shopLocQuartier = clampStr(myShop.quartier || userProfile?.quartier || savedLoc?.quartier || '', 80);
     const shopLocCoords =
       typeof myShop.lat === 'number' && typeof myShop.lng === 'number'
         ? { lat: myShop.lat, lng: myShop.lng }
-        : getCoordsForLocation({ region: shopLocRegion, commune: myShop.commune, city: shopLocCity });
+        : typeof userProfile?.lat === 'number' && typeof userProfile?.lng === 'number'
+          ? { lat: userProfile.lat, lng: userProfile.lng }
+          : typeof savedLoc?.lat === 'number' && typeof savedLoc?.lng === 'number'
+            ? { lat: savedLoc.lat, lng: savedLoc.lng }
+            : getCoordsForLocation({ region: shopLocRegion, commune: shopLocCommune, city: shopLocCity });
 
     setSubmittingProduct(true);
     setUploadOverlayOpen(true);
@@ -886,11 +1014,12 @@ export function PublishView() {
           imageUrls: cleanImages,
           videoUrl: cleanVideoUrl,
           audioUrl: cleanAudioUrl,
+          ...(shopLocCountry ? { country: shopLocCountry } : {}),
           city: shopLocCity,
           region: shopLocRegion,
-          department: clampStr(myShop.department || '', 80),
-          commune: clampStr(myShop.commune || '', 80),
-          quartier: clampStr(myShop.quartier || '', 100),
+          department: shopLocDept,
+          commune: shopLocCommune,
+          quartier: shopLocQuartier,
           ...(shopLocCoords ? { lat: shopLocCoords.lat, lng: shopLocCoords.lng } : {}),
           status: numStock > 0 ? 'active' : 'out_of_stock',
           shopName: safeShopName,
@@ -931,11 +1060,12 @@ export function PublishView() {
           imageUrls: cleanImages,
           videoUrl: cleanVideoUrl,
           audioUrl: cleanAudioUrl,
+          ...(shopLocCountry ? { country: shopLocCountry } : {}),
           city: shopLocCity,
           region: shopLocRegion,
-          department: clampStr(myShop.department || '', 80),
-          commune: clampStr(myShop.commune || '', 80),
-          quartier: clampStr(myShop.quartier || '', 100),
+          department: shopLocDept,
+          commune: shopLocCommune,
+          quartier: shopLocQuartier,
           ...(shopLocCoords ? { lat: shopLocCoords.lat, lng: shopLocCoords.lng } : {}),
           likesCount: 0,
           commentsCount: 0,
@@ -996,6 +1126,9 @@ export function PublishView() {
     );
     setVideoUrl(p.videoUrl || '');
     setAudioUrl(p.audioUrl || '');
+    setLocalVideoFile(null);
+    setVideoDurationSec(0);
+    setFrameExtractorOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1241,79 +1374,34 @@ export function PublishView() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
-            <p className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              Localisation de la boutique (Région → Département → Commune → Quartier)
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <select
-                value={shopRegion}
-                onChange={(e) => {
-                  const r = e.target.value;
-                  setShopRegion(r);
-                  setShopDepartment('');
-                  setShopCommune('');
-                  setShopQuartier('');
-                  setShopCity(r);
-                }}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                {REGION_NAMES.map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </select>
-              <select
-                value={shopDepartment}
-                onChange={(e) => {
-                  setShopDepartment(e.target.value);
-                  setShopCommune('');
-                  setShopQuartier('');
-                }}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="">Département...</option>
-                {getDepartments(shopRegion).map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-              <select
-                value={shopCommune}
-                onChange={(e) => {
-                  const c = e.target.value;
-                  setShopCommune(c);
-                  setShopQuartier('');
-                  if (c) setShopCity(c);
-                }}
-                className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="">Commune...</option>
-                {getCommunes(shopRegion, shopDepartment).map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              {getQuartiers(shopRegion, shopDepartment, shopCommune).length > 0 ? (
-                <select
-                  value={shopQuartier}
-                  onChange={(e) => setShopQuartier(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                >
-                  <option value="">Quartier...</option>
-                  {getQuartiers(shopRegion, shopDepartment, shopCommune).map((q) => (
-                    <option key={q} value={q}>{q}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  value={shopQuartier}
-                  onChange={(e) => setShopQuartier(e.target.value)}
-                  placeholder="Quartier (ex : Médina, Plateau...)"
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                />
-              )}
-            </div>
-          </div>
+          <SmartLocationPicker
+            userId={firebaseUser.uid}
+            title="Localisation de la boutique"
+            value={{
+              country: shopCountry,
+              region: shopRegion,
+              department: shopDepartment,
+              commune: shopCommune,
+              quartier: shopQuartier,
+              city: shopCity,
+              lat: shopLat,
+              lng: shopLng,
+            }}
+            onChange={(next: SmartLocationValue) => {
+              setShopCountry(next.country);
+              setShopRegion(next.region);
+              setShopDepartment(next.department);
+              setShopCommune(next.commune);
+              setShopQuartier(next.quartier);
+              if (next.city) setShopCity(next.city);
+              else if (next.commune) setShopCity(next.commune);
+              else if (next.region) setShopCity(next.region);
+              if (typeof next.lat === 'number' && typeof next.lng === 'number') {
+                setShopLat(next.lat);
+                setShopLng(next.lng);
+              }
+            }}
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
@@ -1487,95 +1575,6 @@ export function PublishView() {
                 <span className="truncate">Vidéo verrouillée</span>
               </button>
             )}
-          </div>
-
-          {/* Video Unlock & 24h Cooldown Status */}
-          <div
-            className={`rounded-xl border p-3.5 space-y-2.5 ${
-              videoUnlock.unlocked && videoCooldown.canPublish
-                ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/25'
-                : videoUnlock.unlocked
-                  ? 'border-sky-200 dark:border-sky-900 bg-sky-50/60 dark:bg-sky-950/25'
-                  : 'border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
-                {videoUnlock.unlocked && videoCooldown.canPublish ? (
-                  <Unlock className="w-3.5 h-3.5 text-emerald-600" />
-                ) : videoUnlock.unlocked ? (
-                  <Clock className="w-3.5 h-3.5 text-sky-600" />
-                ) : (
-                  <Lock className="w-3.5 h-3.5 text-amber-600" />
-                )}
-                {videoUnlock.unlocked
-                  ? videoCooldown.canPublish
-                    ? 'Publication vidéo : Disponible (1 / 24 h)'
-                    : 'Publication vidéo en attente (1 / 24 h)'
-                  : 'Publication vidéo : Verrouillée'}
-              </span>
-              {!videoUnlock.unlocked && (
-                <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                  2 conditions requises
-                </span>
-              )}
-            </div>
-
-            {videoUnlock.unlocked && !videoCooldown.canPublish && (
-              <div className="flex items-center gap-3.5 pt-1">
-                <WaveProgressRing
-                  percent={videoCooldown.elapsedPct}
-                  size={68}
-                  tone="sky"
-                />
-                <div className="min-w-0 space-y-1 text-xs">
-                  <p className="font-bold text-slate-900 dark:text-slate-100">
-                    Prochaine vidéo autorisée le{' '}
-                    <span className="tabular-nums text-sky-700 dark:text-sky-300">
-                      {videoCooldown.nextAllowedLabel}
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                    Temps restant :{' '}
-                    <span className="font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                      {formatRemainingDuration(videoCooldown.remainingMs)}
-                    </span>{' '}
-                    · Limite appliquée côté serveur.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600 dark:text-slate-400">Clients obtenus</span>
-                  <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
-                    {videoUnlock.uniqueCustomers} / {videoUnlock.minClients}
-                  </span>
-                </div>
-                <div className="h-1.5 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                    style={{ width: `${videoUnlock.clientsPct}%` }}
-                  />
-                </div>
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600 dark:text-slate-400">Mentions « J’aime »</span>
-                  <span className="font-mono-num font-bold text-slate-900 dark:text-slate-100">
-                    {videoUnlock.totalLikes} / {videoUnlock.minLikes}
-                  </span>
-                </div>
-                <div className="h-1.5 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                    style={{ width: `${videoUnlock.likesPct}%` }}
-                  />
-                </div>
-              </div>
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1839,22 +1838,186 @@ export function PublishView() {
                 )}
 
               {videoUrl && (
-                <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
-                  <span>Vidéo jointe</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVideoUrl('');
-                      setMediaType('image');
-                      if (imageUrls.length === 1 && isDefaultProductPlaceholder(imageUrls[0])) {
-                        setImageUrls([]);
-                      }
-                    }}
-                    className="text-rose-600 hover:underline font-medium inline-flex items-center gap-1"
+                <div className="space-y-3 pt-1">
+                  {/* Dedicated Video Cover Image Section */}
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-3 ${
+                      videoCoverUrl
+                        ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20'
+                        : 'border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/25'
+                    }`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Retirer la vidéo
-                  </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          Image de couverture <span className="text-rose-600">*</span>
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                          {videoCoverUrl
+                            ? 'Miniature prête — elle s’affichera dans le fil avant la lecture.'
+                            : 'Obligatoire pour publier une vidéo (depuis la galerie ou extraite de la vidéo).'}
+                        </p>
+                      </div>
+                      {videoCoverUrl && (
+                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Prête
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-3 items-start">
+                      {/* Cover preview */}
+                      <div className="w-28 sm:w-32 aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 shrink-0 relative flex items-center justify-center">
+                        {videoCoverUrl ? (
+                          <>
+                            <img
+                              src={resolveMediaUrl(videoCoverUrl, '')}
+                              alt="Aperçu de la couverture vidéo"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-0 bg-black/15 flex items-center justify-center"
+                            >
+                              <span className="w-8 h-8 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-xs">
+                                <Play className="w-4 h-4 fill-current ml-0.5" />
+                              </span>
+                            </span>
+                          </>
+                        ) : (
+                          <div className="p-2 text-center text-[10px] text-white/75 flex flex-col items-center gap-1">
+                            <ImagePlus className="w-5 h-5 text-white/70" />
+                            <span>Aucune couverture</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0 w-full space-y-2.5">
+                        <div className="flex flex-wrap gap-2">
+                          <label
+                            className={`min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity ${
+                              uploadingMedia || extractingFrame
+                                ? 'opacity-50 pointer-events-none'
+                                : 'cursor-pointer hover:opacity-90'
+                            }`}
+                          >
+                            <ImagePlus className="w-4 h-4 shrink-0" />
+                            <span>{videoCoverUrl ? 'Remplacer l’image' : 'Choisir une image'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => handleGalleryUpload(e, 'cover')}
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            disabled={uploadingMedia || extractingFrame}
+                            onClick={() => setFrameExtractorOpen((prev) => !prev)}
+                            className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                            <span>{frameExtractorOpen ? 'Masquer l’extraction' : 'Extraire de la vidéo'}</span>
+                          </button>
+                        </div>
+
+                        {frameExtractorOpen && (
+                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+                            <video
+                              ref={extractorVideoRef}
+                              src={localVideoPreviewUrl || resolveMediaUrl(videoUrl, '')}
+                              crossOrigin={localVideoPreviewUrl ? undefined : 'anonymous'}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              onLoadedMetadata={(e) => {
+                                const dur = e.currentTarget.duration;
+                                if (Number.isFinite(dur) && dur > 0) {
+                                  setVideoDurationSec(dur);
+                                  const nextT = Math.min(dur - 0.05, Math.max(0, frameTimeSec));
+                                  try {
+                                    e.currentTarget.currentTime = nextT;
+                                  } catch {
+                                    // ignore seek error on restricted streams
+                                  }
+                                }
+                              }}
+                              className="w-full max-h-48 object-contain rounded-lg bg-black"
+                            />
+                            {videoDurationSec > 0 && (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+                                  <span>Instant choisi : {frameTimeSec.toFixed(1)} s</span>
+                                  <span>{videoDurationSec.toFixed(1)} s</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={Math.max(0.1, Number((videoDurationSec - 0.05).toFixed(2)))}
+                                  step={0.1}
+                                  value={Math.min(frameTimeSec, Math.max(0, videoDurationSec - 0.05))}
+                                  onChange={(e) => {
+                                    const t = Number(e.target.value);
+                                    setFrameTimeSec(t);
+                                    if (extractorVideoRef.current) {
+                                      try {
+                                        extractorVideoRef.current.currentTime = t;
+                                      } catch {
+                                        // ignore seek errors
+                                      }
+                                    }
+                                  }}
+                                  className="w-full accent-emerald-600"
+                                />
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={uploadingMedia || extractingFrame}
+                              onClick={() => void handleExtractCoverFrame()}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                            >
+                              {extractingFrame ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  Extraction...
+                                </>
+                              ) : (
+                                <>
+                                  <Camera className="w-3.5 h-3.5" />
+                                  Utiliser cette image comme couverture
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                    <span>Vidéo jointe</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVideoUrl('');
+                        setLocalVideoFile(null);
+                        setVideoDurationSec(0);
+                        setFrameExtractorOpen(false);
+                        setMediaType('image');
+                        if (imageUrls.length === 1 && isDefaultProductPlaceholder(imageUrls[0])) {
+                          setImageUrls([]);
+                        }
+                      }}
+                      className="text-rose-600 hover:underline font-medium inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Retirer la vidéo
+                    </button>
+                  </div>
                 </div>
               )}
 

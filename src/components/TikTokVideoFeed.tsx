@@ -39,6 +39,7 @@ import {
   formatRelativeDate,
   formatXOF,
   getFriendlyErrorMessage,
+  isDefaultProductPlaceholder,
   resolveMediaUrl,
   resolveShopAvatarUrl,
   sanitizeId,
@@ -310,7 +311,10 @@ const VideoSlide = React.memo(function VideoSlide({
   const [heartBurstKey, setHeartBurstKey] = useState(0);
 
   const src = resolveMediaUrl(product.videoUrl || '');
-  const poster = resolveMediaUrl(product.imageUrl || '');
+  const poster =
+    product.imageUrl && !isDefaultProductPlaceholder(product.imageUrl)
+      ? resolveMediaUrl(product.imageUrl)
+      : '';
 
   // Progressive loading: only attach <video> within 2 slides of the active video
   // so mobile Safari/Android never choke on dozens of simultaneous decoders.
@@ -403,7 +407,7 @@ const VideoSlide = React.memo(function VideoSlide({
           <video
             ref={videoRef}
             src={src}
-            poster={poster}
+            poster={poster || undefined}
             playsInline
             webkit-playsinline="true"
             loop={!onEnded}
@@ -417,14 +421,19 @@ const VideoSlide = React.memo(function VideoSlide({
             onEnded={onEnded}
             className="w-full h-full object-cover cursor-pointer"
           />
-        ) : (
+        ) : poster ? (
           <img
             src={poster}
             alt={product.title}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover opacity-85"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover opacity-90"
           />
+        ) : (
+          <div className="w-full h-full bg-slate-950 flex items-center justify-center">
+            <Play className="w-12 h-12 text-white/40 fill-current" />
+          </div>
         )}
 
         {/* Double-tap heart burst */}

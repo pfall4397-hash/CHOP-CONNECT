@@ -168,11 +168,14 @@ interface AppContextValue {
     phone: string;
     password: string;
     role: UserRole;
+    country?: string;
     region?: string;
     department?: string;
     commune?: string;
     quartier?: string;
     city?: string;
+    lat?: number;
+    lng?: number;
   }) => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<{ emailVerified: boolean }>;
   resetPassword: (email: string) => Promise<void>;
@@ -627,19 +630,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         let pendingPhone = '';
         let pendingName = '';
         let pendingRegion = '';
+        let pendingCountry = '';
         let pendingDepartment = '';
         let pendingCommune = '';
         let pendingQuartier = '';
         let pendingCity = '';
+        let pendingLat: number | undefined;
+        let pendingLng: number | undefined;
         try {
           preferredRole = (localStorage.getItem('shopconnect_pending_role') as UserRole) || 'client';
           pendingPhone = localStorage.getItem('shopconnect_pending_phone') || '';
           pendingName = localStorage.getItem('shopconnect_pending_name') || '';
+          pendingCountry = localStorage.getItem('shopconnect_pending_country') || '';
           pendingRegion = localStorage.getItem('shopconnect_pending_region') || '';
           pendingDepartment = localStorage.getItem('shopconnect_pending_department') || '';
           pendingCommune = localStorage.getItem('shopconnect_pending_commune') || '';
           pendingQuartier = localStorage.getItem('shopconnect_pending_quartier') || '';
           pendingCity = localStorage.getItem('shopconnect_pending_city') || '';
+          const rawLat = Number(localStorage.getItem('shopconnect_pending_lat'));
+          const rawLng = Number(localStorage.getItem('shopconnect_pending_lng'));
+          if (Number.isFinite(rawLat) && Number.isFinite(rawLng) && rawLat >= -90 && rawLat <= 90 && rawLng >= -180 && rawLng <= 180) {
+            pendingLat = Number(rawLat.toFixed(6));
+            pendingLng = Number(rawLng.toFixed(6));
+          }
         } catch {
           preferredRole = 'client';
         }
@@ -653,7 +666,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const resolvedPhone = clampStr(user.phoneNumber || pendingPhone || '', 30);
         const computedPhoneHash = resolvedPhone ? await hashPhoneSha256(resolvedPhone) : '';
         const resolvedCity = clampStr(pendingCity || pendingCommune || pendingRegion || 'Dakar', 80);
-        const resolvedRegion = clampStr(pendingRegion || inferRegionFromCity(resolvedCity) || 'Dakar', 80);
+        const resolvedRegion = clampStr(pendingRegion || inferRegionFromCity(resolvedCity) || '', 80);
         const newProfile: UserProfile = {
           uid: user.uid,
           displayName: resolvedName,
@@ -661,12 +674,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           phone: resolvedPhone,
           role: safeRole,
           photoUrl: clampStr(user.photoURL || '', 300),
+          ...(pendingCountry ? { country: clampStr(pendingCountry, 80) } : {}),
           city: resolvedCity,
           region: resolvedRegion,
           department: clampStr(pendingDepartment || '', 80),
-          commune: clampStr(pendingCommune || resolvedCity, 80),
+          commune: clampStr(pendingCommune || '', 80),
           quartier: clampStr(pendingQuartier || '', 80),
           address: '',
+          ...(pendingLat !== undefined && pendingLng !== undefined ? { lat: pendingLat, lng: pendingLng } : {}),
           ...(computedPhoneHash ? { phoneHash: computedPhoneHash } : {}),
           accountStatus: 'active',
           themePreference: themeRef.current,
@@ -683,11 +698,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem('shopconnect_pending_role');
           localStorage.removeItem('shopconnect_pending_phone');
           localStorage.removeItem('shopconnect_pending_name');
+          localStorage.removeItem('shopconnect_pending_country');
           localStorage.removeItem('shopconnect_pending_region');
           localStorage.removeItem('shopconnect_pending_department');
           localStorage.removeItem('shopconnect_pending_commune');
           localStorage.removeItem('shopconnect_pending_quartier');
           localStorage.removeItem('shopconnect_pending_city');
+          localStorage.removeItem('shopconnect_pending_lat');
+          localStorage.removeItem('shopconnect_pending_lng');
         } catch {
           // ignore
         }
@@ -1461,16 +1479,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       phone: string;
       password: string;
       role: UserRole;
+      country?: string;
       region?: string;
       department?: string;
       commune?: string;
       quartier?: string;
       city?: string;
+      lat?: number;
+      lng?: number;
     }) => {
       try {
         localStorage.setItem('shopconnect_pending_role', params.role);
         localStorage.setItem('shopconnect_pending_phone', clampStr(params.phone, 30));
         localStorage.setItem('shopconnect_pending_name', clampStr(params.displayName, 80));
+        if (params.country) localStorage.setItem('shopconnect_pending_country', clampStr(params.country, 80));
         if (params.region) localStorage.setItem('shopconnect_pending_region', clampStr(params.region, 80));
         if (params.department) localStorage.setItem('shopconnect_pending_department', clampStr(params.department, 80));
         if (params.commune) localStorage.setItem('shopconnect_pending_commune', clampStr(params.commune, 80));
@@ -1478,6 +1500,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (params.city) {
           localStorage.setItem('shopconnect_pending_city', clampStr(params.city, 80));
           setSelectedMarketCityState(clampStr(params.city, 80));
+        }
+        if (typeof params.lat === 'number' && Number.isFinite(params.lat) && typeof params.lng === 'number' && Number.isFinite(params.lng)) {
+          localStorage.setItem('shopconnect_pending_lat', String(Number(params.lat.toFixed(6))));
+          localStorage.setItem('shopconnect_pending_lng', String(Number(params.lng.toFixed(6))));
         }
       } catch {
         // ignore
@@ -1719,6 +1745,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         allowedPatch.role = patch.role;
         statePatch.role = patch.role;
       }
+      if (patch.country !== undefined) {
+        const cleanCountry = clampStr(patch.country, 80);
+        allowedPatch.country = cleanCountry;
+        statePatch.country = cleanCountry;
+      }
       if (patch.city !== undefined) {
         const cleanCity = clampStr(patch.city, 80) || 'Dakar';
         allowedPatch.city = cleanCity;
@@ -1748,6 +1779,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const cleanAddress = clampStr(patch.address, 200);
         allowedPatch.address = cleanAddress;
         statePatch.address = cleanAddress;
+      }
+      if (
+        typeof patch.lat === 'number' &&
+        Number.isFinite(patch.lat) &&
+        patch.lat >= -90 &&
+        patch.lat <= 90 &&
+        typeof patch.lng === 'number' &&
+        Number.isFinite(patch.lng) &&
+        patch.lng >= -180 &&
+        patch.lng <= 180
+      ) {
+        const safeLat = Number(patch.lat.toFixed(6));
+        const safeLng = Number(patch.lng.toFixed(6));
+        allowedPatch.lat = safeLat;
+        allowedPatch.lng = safeLng;
+        statePatch.lat = safeLat;
+        statePatch.lng = safeLng;
       }
       if (patch.photoUrl !== undefined) {
         const cleanPhoto = clampStr(patch.photoUrl, 300);
@@ -1789,8 +1837,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             phone: statePatch.phone ?? clampStr(userProfile?.phone || pendingPhone || '', 30),
             role: isAdminFlag ? (statePatch.role || 'admin') : 'client',
             photoUrl: statePatch.photoUrl ?? clampStr(firebaseUser.photoURL || '', 300),
+            ...(statePatch.country ? { country: statePatch.country } : {}),
             city: statePatch.city || 'Dakar',
+            ...(statePatch.region ? { region: statePatch.region } : {}),
+            ...(statePatch.department ? { department: statePatch.department } : {}),
+            ...(statePatch.commune ? { commune: statePatch.commune } : {}),
+            ...(statePatch.quartier ? { quartier: statePatch.quartier } : {}),
             address: statePatch.address || '',
+            ...(typeof statePatch.lat === 'number' && typeof statePatch.lng === 'number'
+              ? { lat: statePatch.lat, lng: statePatch.lng }
+              : {}),
             themePreference: statePatch.themePreference || theme,
             blockedUserIds: statePatch.blockedUserIds || [],
           };

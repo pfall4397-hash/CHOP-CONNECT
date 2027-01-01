@@ -8,18 +8,13 @@ import {
   ArrowRight,
   MailCheck,
   ExternalLink,
-  MapPin,
   Sparkles,
 } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { useApp } from '../context/AppContext';
 import type { UserRole } from '../types/shopconnect';
-import {
-  REGION_NAMES,
-  getCommunes,
-  getDepartments,
-  getQuartiers,
-} from '../data/senegalLocations';
+import { SmartLocationPicker } from './SmartLocationPicker';
+import { loadSavedSmartLocation, saveSmartLocation, type SmartLocationValue } from '../utils/reverseGeocode';
 
 const FIREBASE_AUTHORIZED_DOMAINS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
@@ -84,44 +79,20 @@ export function AuthModal() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('+221 ');
   const [password, setPassword] = useState('');
-  const [region, setRegion] = useState('Dakar');
-  const [department, setDepartment] = useState('Dakar');
-  const [commune, setCommune] = useState('Dakar-Plateau');
-  const [quartier, setQuartier] = useState('Plateau');
+  const [location, setLocation] = useState<SmartLocationValue>(
+    () =>
+      loadSavedSmartLocation() || {
+        country: '',
+        region: '',
+        department: '',
+        commune: '',
+        quartier: '',
+        city: '',
+      },
+  );
   const [verifyInfoMsg, setVerifyInfoMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-
-  const availableDepartments = getDepartments(region);
-  const availableCommunes = getCommunes(region, department);
-  const availableQuartiers = getQuartiers(region, department, commune);
-
-  const handleRegionChange = (nextRegion: string) => {
-    setRegion(nextRegion);
-    const depts = getDepartments(nextRegion);
-    const nextDept = depts[0] || '';
-    setDepartment(nextDept);
-    const comms = getCommunes(nextRegion, nextDept);
-    const nextComm = comms[0] || '';
-    setCommune(nextComm);
-    const quarts = getQuartiers(nextRegion, nextDept, nextComm);
-    setQuartier(quarts[0] || '');
-  };
-
-  const handleDepartmentChange = (nextDept: string) => {
-    setDepartment(nextDept);
-    const comms = getCommunes(region, nextDept);
-    const nextComm = comms[0] || '';
-    setCommune(nextComm);
-    const quarts = getQuartiers(region, nextDept, nextComm);
-    setQuartier(quarts[0] || '');
-  };
-
-  const handleCommuneChange = (nextComm: string) => {
-    setCommune(nextComm);
-    const quarts = getQuartiers(region, department, nextComm);
-    setQuartier(quarts[0] || '');
-  };
 
   useEffect(() => {
     if (!isAuthModalOpen) {
@@ -175,8 +146,8 @@ export function AuthModal() {
         if (!displayName.trim() || !email.trim() || password.length < 6) {
           throw new Error('Nom complet, e-mail et mot de passe (6+ caractères) requis.');
         }
-        if (!region || !commune) {
-          throw new Error('Veuillez sélectionner votre région et votre commune.');
+        if (location.country || location.region || location.commune || location.quartier || typeof location.lat === 'number') {
+          saveSmartLocation(location);
         }
         await registerWithEmail({
           displayName,
@@ -184,11 +155,14 @@ export function AuthModal() {
           phone,
           password,
           role,
-          region,
-          department,
-          commune,
-          quartier,
-          city: commune || region,
+          country: location.country || undefined,
+          region: location.region || undefined,
+          department: location.department || undefined,
+          commune: location.commune || undefined,
+          quartier: location.quartier || undefined,
+          city: location.commune || location.city || location.region || undefined,
+          lat: location.lat,
+          lng: location.lng,
         });
         setMode('verify-email');
         setVerifyInfoMsg(
@@ -419,63 +393,13 @@ export function AuthModal() {
                       </div>
                     </div>
 
-                    {/* Localisation hiérarchique obligatoire */}
-                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2.5">
-                      <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                        Votre localisation locale (modifiable dans le profil)
-                      </p>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Région</label>
-                          <select
-                            value={region}
-                            onChange={(e) => handleRegionChange(e.target.value)}
-                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                          >
-                            {REGION_NAMES.map((r) => (
-                              <option key={r} value={r}>{r}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Département</label>
-                          <select
-                            value={department}
-                            onChange={(e) => handleDepartmentChange(e.target.value)}
-                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                          >
-                            {availableDepartments.map((d) => (
-                              <option key={d} value={d}>{d}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Commune</label>
-                          <select
-                            value={commune}
-                            onChange={(e) => handleCommuneChange(e.target.value)}
-                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                          >
-                            {availableCommunes.map((c) => (
-                              <option key={c} value={c}>{c}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-medium text-slate-500 mb-1">Quartier</label>
-                          <select
-                            value={quartier}
-                            onChange={(e) => setQuartier(e.target.value)}
-                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-                          >
-                            {availableQuartiers.map((q) => (
-                              <option key={q} value={q}>{q}</option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                    </div>
+                    {/* Localisation automatique et optionnelle */}
+                    <SmartLocationPicker
+                      value={location}
+                      onChange={setLocation}
+                      title="Localisation (optionnelle)"
+                      compact
+                    />
                   </>
                 )}
 

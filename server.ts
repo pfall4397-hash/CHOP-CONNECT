@@ -2252,6 +2252,112 @@ app.post('/api/publish/video-gate', async (req: Request, res: Response) => {
   res.json({ allowed: true });
 });
 
+interface GeocodeReverseResult {
+  country: string;
+  region: string;
+  department: string;
+  commune: string;
+  quartier: string;
+  city: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+const geocodeCache = new Map<string, { data: GeocodeReverseResult; ts: number }>();
+const GEOCODE_CACHE_TTL_MS = 60 * 60 * 1000;
+const GEOCODE_CACHE_MAX = 500;
+
+function pickFirstString(obj: Record<string, unknown>, keys: string[]): string {
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim().slice(0, 80);
+    }
+  }
+  return '';
+}
+
+app.get('/api/geocode/reverse', async (req: Request, res: Response) => {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    res.status(400).json({ error: 'Coordonnées GPS invalides.' });
+    return;
+  }
+
+  const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+  const cached = geocodeCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < GEOCODE_CACHE_TTL_MS) {
+    res.json({ ...cached.data, lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  try {
+    const url = new URL('https://nominatim.openstreetmap.org/reverse');
+    url.searchParams.set('format', 'jsonv2');
+    url.searchParams.set('lat', lat.toFixed(6));
+    url.searchParams.set('lon', lng.toFixed(6));
+    url.searchParams.set('zoom', '18');
+    url.searchParams.set('addressdetails', '1');
+    url.searchParams.set('accept-language', 'fr');
+
+    const resp = await fetch(url.toString(), {
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'CHOP-CONNECT/1.0 (+https://pfall4397-hash.github.io/CHOP-CONNECT)',
+      },
+    });
+    if (!resp.ok) {
+      res.status(502).json({ error: 'Service de géocodage temporairement indisponible.' });
+      return;
+    }
+    const payload = (await resp.json()) as {
+      display_name?: unknown;
+      address?: Record<string, unknown>;
+    };
+    const addr = payload && typeof payload.address === 'object' && payload.address ? payload.address : {};
+    const country = pickFirstString(addr, ['country']);
+    const region = pickFirstString(addr, ['state', 'region', 'province']);
+    const department = pickFirstString(addr, ['county', 'state_district', 'district']);
+    const commune = pickFirstString(addr, ['city', 'town', 'municipality', 'city_district', 'village']);
+    const quartier = pickFirstString(addr, ['suburb', 'neighbourhood', 'quarter', 'hamlet', 'residential']);
+    const city = commune || region || '';
+    const displayName = typeof payload.display_name === 'string' ? payload.display_name.trim().slice(0, 200) : '';
+
+    const result: GeocodeReverseResult = {
+      country,
+      region,
+      department,
+      commune,
+      quartier,
+      city,
+      address: displayName,
+      lat: Number(lat.toFixed(6)),
+      lng: Number(lng.toFixed(6)),
+    };
+
+    if (geocodeCache.size >= GEOCODE_CACHE_MAX) {
+      const oldestKey = geocodeCache.keys().next().value;
+      if (oldestKey) geocodeCache.delete(oldestKey);
+    }
+    geocodeCache.set(cacheKey, { data: result, ts: Date.now() });
+    res.json(result);
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    res.status(isAbort ? 504 : 502).json({
+      error: isAbort
+        ? 'Délai dépassé lors de l’identification de l’adresse.'
+        : 'Impossible d’identifier l’adresse pour le moment.',
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+});
+
 async function startServer() {
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Route API introuvable' });

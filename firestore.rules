@@ -68,7 +68,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'uid', 'displayName', 'firstName', 'lastName', 'email', 'phone', 'role', 'accountCategory', 'photoUrl',
-          'city', 'region', 'department', 'commune', 'quartier',
+          'country', 'city', 'region', 'department', 'commune', 'quartier',
           'address', 'lat', 'lng', 'phoneHash', 'lastVideoPublishedAt', 'accountStatus', 'deactivatedAt',
           'themePreference', 'blockedUserIds',
           'likedProductIds', 'followedShopIds', 'createdAt', 'updatedAt'
@@ -82,6 +82,7 @@ service cloud.firestore {
         && data.role in ['client', 'merchant', 'courier', 'admin']
         && (!('accountCategory' in data) || data.accountCategory in ['commerce', 'services'])
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 300))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
         && (!('city' in data) || (data.city is string && data.city.size() <= 80))
         && (!('region' in data) || (data.region is string && data.region.size() <= 80))
         && (!('department' in data) || (data.department is string && data.department.size() <= 80))
@@ -109,7 +110,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'name', 'description', 'logoUrl', 'bannerUrl',
-          'category', 'phone', 'email', 'city',
+          'category', 'phone', 'email', 'country', 'city',
           'region', 'department', 'commune', 'quartier', 'lat', 'lng', 'phoneHash',
           'wavePhone', 'waveBusinessUrl', 'isVerified', 'isActive', 'isOpen',
           'followersCount', 'rating', 'totalSalesCount', 'createdAt', 'updatedAt'
@@ -123,6 +124,7 @@ service cloud.firestore {
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
         && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
         && (!('region' in data) || (data.region is string && data.region.size() <= 80))
         && (!('department' in data) || (data.department is string && data.department.size() <= 80))
@@ -160,7 +162,7 @@ service cloud.firestore {
           'id', 'shopId', 'ownerId', 'shopName', 'shopVerified', 'title', 'description',
           'price', 'stock', 'soldCount', 'category', 'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl',
           'likesCount', 'commentsCount', 'sharesCount', 'lastCommentId', 'lastOrderId',
-          'city', 'region', 'department', 'commune', 'quartier', 'lat', 'lng',
+          'country', 'city', 'region', 'department', 'commune', 'quartier', 'lat', 'lng',
           'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -184,6 +186,7 @@ service cloud.firestore {
         && (!('sharesCount' in data) || (data.sharesCount is number && data.sharesCount >= 0))
         && (!('lastCommentId' in data) || isValidId(data.lastCommentId))
         && (!('lastOrderId' in data) || isValidId(data.lastOrderId))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
         && (!('city' in data) || (data.city is string && data.city.size() <= 80))
         && (!('region' in data) || (data.region is string && data.region.size() <= 80))
         && (!('department' in data) || (data.department is string && data.department.size() <= 80))
@@ -611,7 +614,7 @@ service cloud.firestore {
               (
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'displayName', 'firstName', 'lastName', 'phone', 'accountCategory', 'photoUrl',
-                  'city', 'region', 'department', 'commune', 'quartier',
+                  'country', 'city', 'region', 'department', 'commune', 'quartier',
                   'address', 'lat', 'lng', 'phoneHash', 'lastVideoPublishedAt', 'accountStatus', 'deactivatedAt',
                   'themePreference', 'blockedUserIds', 'likedProductIds', 'followedShopIds', 'updatedAt'
                 ])
@@ -620,7 +623,7 @@ service cloud.firestore {
                 incoming().get('accountStatus', '') == 'deleted'
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'displayName', 'firstName', 'lastName', 'email', 'phone', 'photoUrl',
-                  'city', 'region', 'department', 'commune', 'quartier',
+                  'country', 'city', 'region', 'department', 'commune', 'quartier',
                   'address', 'lat', 'lng', 'phoneHash', 'accountStatus', 'deactivatedAt', 'updatedAt'
                 ])
               )
@@ -663,7 +666,7 @@ service cloud.firestore {
             && incoming().followersCount == existing().followersCount
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'description', 'logoUrl', 'bannerUrl', 'category',
-              'phone', 'email', 'city', 'region', 'department', 'commune', 'quartier',
+              'phone', 'email', 'country', 'city', 'region', 'department', 'commune', 'quartier',
               'lat', 'lng', 'phoneHash', 'wavePhone', 'waveBusinessUrl', 'isActive', 'isOpen', 'updatedAt'
             ])
           ) ||
@@ -756,7 +759,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'price', 'stock', 'category',
               'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'audioUrl',
-              'city', 'region', 'department', 'commune', 'quartier', 'lat', 'lng',
+              'country', 'city', 'region', 'department', 'commune', 'quartier', 'lat', 'lng',
               'status', 'shopName', 'updatedAt'
             ])
           ) ||

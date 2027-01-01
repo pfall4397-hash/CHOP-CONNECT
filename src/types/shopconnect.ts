@@ -45,6 +45,7 @@ export interface UserProfile {
   role: UserRole;
   accountCategory?: AccountCategory;
   photoUrl?: string;
+  country?: string;
   city?: string;
   region?: string;
   department?: string;
@@ -79,6 +80,7 @@ export interface Shop {
   category: string;
   phone: string;
   email: string;
+  country?: string;
   city: string;
   region?: string;
   department?: string;
@@ -120,6 +122,7 @@ export interface Product {
   commentsCount: number;
   sharesCount: number;
   status: 'active' | 'out_of_stock' | 'archived';
+  country?: string;
   city?: string;
   region?: string;
   department?: string;
